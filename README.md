@@ -94,9 +94,8 @@ each mutation, so records written before termination should be replayed after re
 
 ## Status
 
-Phase 1, the storage engine, is in progress. The WAL, B-tree index, KV operations, tests,
-benchmarks, and crash-recovery demo are implemented and verified. The next step is to review the
-Phase 1 results before starting the Raft consensus layer.
+Phase 1, the storage engine, is complete. The WAL, B-tree index, KV operations, tests, benchmarks,
+and crash-recovery demo are implemented and verified. The next step is the Raft consensus layer.
 
 The consensus, orchestrator, observability, AI agent, and dashboard layers are planned but have
 not started yet. See `docs/STATUS.md` for the current milestone details and unresolved design

@@ -1,12 +1,12 @@
 # Status
 
-Last updated: 2026-08-28 — Phase 1 storage-engine implementation in progress.
+Last updated: 2026-08-28 — Phase 1 storage-engine complete.
 
 ## Milestone tracker
 
 | Phase | Layer | Status | Demo criteria |
 |---|---|---|---|
-| 1 | Storage engine | 🟡 In progress | Benchmark reads/writes; kill process mid-write, show WAL recovery on restart |
+| 1 | Storage engine | 🟢 Done and demoed | Benchmark reads/writes; kill process mid-write, show WAL recovery on restart |
 | 2 | Consensus (Raft) | 🔴 Not started | 3-node cluster, kill the leader, show automatic re-election |
 | 3 | Orchestrator | 🔴 Not started | Deploy containers across nodes, kill a node, show rescheduling |
 | 4 | Observability | 🔴 Not started | Live dashboard showing metrics during the Phase 3 failure scenario |
@@ -16,19 +16,17 @@ Last updated: 2026-08-28 — Phase 1 storage-engine implementation in progress.
 
 ## Current focus
 
-**Phase 1 — Storage engine** (`storage/`). Nothing else should be worked on yet — see
-`AGENTS.md` for why (strict dependency order).
+**Phase 2 — Consensus** is now the next focus. Phase 1's storage implementation and demos are
+complete; see `AGENTS.md` for the strict dependency order.
 
 Immediate next steps:
-1. Decide whether the Phase 1 demo criteria are satisfied before starting Phase 2.
+1. Resolve the Raft implementation-depth decision before planning Phase 2.
 
 Completed implementation work:
 - The `KV` interface, WAL, in-memory B-tree, and `Get/Put/Delete/RangeScan` wiring are complete.
 - The storage test suite passes with Go 1.26.7.
 - Benchmark on a 13th Gen Intel Core i5-13420H / Windows amd64: `Put` 82.2 µs/op and `Get`
    131.9 ns/op with `-benchtime=2s -benchmem`.
-
-Benchmark targets remain open because NFR 5.1 leaves the exact target open until profiled.
 
 Current implementation: custom B-tree index + checksummed WAL with fsync per mutation and replay
 on open. The storage test suite, benchmarks, and crash-recovery demo pass with Go 1.26.7.
@@ -43,6 +41,8 @@ decided, and why.)*
 
 - 2026-08-20 — Repo structure decided: single monorepo, one Go module per layer folder, contracts
   frozen in `docs/INTERFACES.md` one phase ahead of implementation (not all five drafted upfront).
+- 2026-08-28 — Phase 1 accepted: storage tests pass, benchmarks are recorded, and the abrupt
+   termination/WAL recovery demo was verified on Windows.
 
 ## Open decisions (from SRS §10, unresolved)
 

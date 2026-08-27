@@ -1,6 +1,6 @@
 # storage/ — Layer 1: Storage Engine
 
-**Status: 🟡 in progress — core implementation is present and tests pass locally.**
+**Status: 🟢 complete — implementation, tests, benchmarks, and crash-recovery demo verified.**
 
 ## What this module is
 
@@ -35,12 +35,11 @@ show WAL recovery brings it back to a consistent state with no corruption.
 
 ## Open questions specific to this module
 
-- Does the B-tree get persisted to disk, or rebuilt from the WAL on every startup? Not decided
-  yet — reasonable to start with "rebuild from WAL on startup" (simpler, and startup replay is
-  required anyway per FR-STORE-5) and only add index persistence later if startup time becomes a
-  real problem at larger data volumes.
-- Fsync policy: fsync on every write (safest, slowest) vs. batched/periodic fsync (faster, small
-  durability window). Start with fsync-per-write for correctness; revisit once benchmarked.
+- B-tree persistence: rebuild the in-memory index from the WAL on every startup. This keeps the
+  on-disk format small and satisfies the required replay path; index persistence can be revisited
+  if startup time becomes a problem at larger data volumes.
+- Fsync policy: sync the WAL on every mutation before applying it to the index. This prioritizes
+  the crash-safety contract over write throughput for Phase 1.
 
 ## Session log
 
@@ -64,3 +63,5 @@ anything the next session/agent needs to know.)*
 - 2026-08-28 — Added `cmd/crashdemo`, which writes continuously in `write` mode and reopens the
   WAL in `recover` mode. Verified abrupt process termination and recovery on Windows: `seq=24`,
   `records=24`, and a 1,591-byte WAL after termination.
+- 2026-08-28 — Phase 1 accepted after tests, benchmarks, and the crash-recovery demonstration all
+  passed. Next work moves to the consensus layer.

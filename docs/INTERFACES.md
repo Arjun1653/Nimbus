@@ -12,7 +12,7 @@ Status legend: 🟢 implemented and stable · 🟡 drafted, not yet implemented 
 
 ---
 
-## L1 → L2 boundary: the `KV` store interface (🟡 drafted below)
+## L1 → L2 boundary: the `KV` store interface (🟢 implemented and stable)
 
 Consumed by: the consensus layer (each Raft node runs one local KV instance) and, later, the
 observability collector (L4), which persists into this same interface.
