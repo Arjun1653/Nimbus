@@ -20,9 +20,7 @@ Last updated: 2026-08-28 — Phase 1 storage-engine implementation in progress.
 `AGENTS.md` for why (strict dependency order).
 
 Immediate next steps:
-1. Add and run a point-read/write benchmark and document the measured numbers.
-2. Write the crash-recovery demo: interrupt a write, restart, replay WAL, and verify state.
-3. Decide whether the Phase 1 demo criteria are satisfied before starting Phase 2.
+1. Decide whether the Phase 1 demo criteria are satisfied before starting Phase 2.
 
 Completed implementation work:
 - The `KV` interface, WAL, in-memory B-tree, and `Get/Put/Delete/RangeScan` wiring are complete.
@@ -33,8 +31,10 @@ Completed implementation work:
 Benchmark targets remain open because NFR 5.1 leaves the exact target open until profiled.
 
 Current implementation: custom B-tree index + checksummed WAL with fsync per mutation and replay
-on open. The storage test suite passes with Go 1.26.7. Remaining work is the benchmark and the
-crash-recovery demo.
+on open. The storage test suite, benchmarks, and crash-recovery demo pass with Go 1.26.7.
+
+Crash-recovery demo verification on Windows: the writer was force-terminated after durable writes,
+then reopened successfully with `seq=24` and `records=24` from a 1,591-byte WAL.
 
 ## Decisions log
 

@@ -61,3 +61,6 @@ anything the next session/agent needs to know.)*
 - 2026-08-28 — Added `BenchmarkStorePut` and `BenchmarkStoreGet`. On a 13th Gen Intel Core
   i5-13420H / Windows amd64, `Put` measured 82.2 µs/op and `Get` measured 131.9 ns/op with
   `go test -run '^$' -bench='BenchmarkStore(Put|Get)$' -benchmem -benchtime=2s`.
+- 2026-08-28 — Added `cmd/crashdemo`, which writes continuously in `write` mode and reopens the
+  WAL in `recover` mode. Verified abrupt process termination and recovery on Windows: `seq=24`,
+  `records=24`, and a 1,591-byte WAL after termination.

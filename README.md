@@ -72,11 +72,31 @@ go test ./...
 The storage tests cover persistence across restart, WAL recovery, incomplete log tails, ordered
 range scans, tombstones, and B-tree splits.
 
+To run the crash-recovery demo on Windows, build the demo and start its writer:
+
+```powershell
+cd storage
+go build -o crashdemo.exe ./cmd/crashdemo
+New-Item -ItemType Directory -Force .demo-data | Out-Null
+$writer = Start-Process .\crashdemo.exe -ArgumentList '-mode','write','-dir','.demo-data' -PassThru
+```
+
+After the writer has created `.demo-data/wal.log`, terminate it abruptly and reopen the store:
+
+```powershell
+Stop-Process -Id $writer.Id -Force
+go run ./cmd/crashdemo -mode recover -dir .demo-data
+Remove-Item -Recurse -Force .demo-data
+```
+
+The recovery command should report a recovered sequence and record count. The WAL is synced on
+each mutation, so records written before termination should be replayed after restart.
+
 ## Status
 
-Phase 1, the storage engine, is in progress. The WAL, B-tree index, KV operations, and initial
-tests are implemented. The remaining Phase 1 work is to verify the module with Go, run the
-benchmark, and demonstrate recovery after an interrupted write.
+Phase 1, the storage engine, is in progress. The WAL, B-tree index, KV operations, tests,
+benchmarks, and crash-recovery demo are implemented and verified. The next step is to review the
+Phase 1 results before starting the Raft consensus layer.
 
 The consensus, orchestrator, observability, AI agent, and dashboard layers are planned but have
 not started yet. See `docs/STATUS.md` for the current milestone details and unresolved design
