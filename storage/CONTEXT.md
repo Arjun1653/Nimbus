@@ -33,7 +33,7 @@ correctly, not just drops them locally).
 Benchmark point reads/writes and document numbers. Kill the process mid-write (`kill -9`), restart,
 show WAL recovery brings it back to a consistent state with no corruption.
 
-## Open questions specific to this module
+## Decisions specific to this module
 
 - B-tree persistence: rebuild the in-memory index from the WAL on every startup. This keeps the
   on-disk format small and satisfies the required replay path; index persistence can be revisited
@@ -65,3 +65,5 @@ anything the next session/agent needs to know.)*
   `records=24`, and a 1,591-byte WAL after termination.
 - 2026-08-28 — Phase 1 accepted after tests, benchmarks, and the crash-recovery demonstration all
   passed. Next work moves to the consensus layer.
+- 2026-08-28 — Code review fixed the WAL mutation failure path: partial or unsynced records are
+  rolled back before another write is accepted; the store closes if rollback cannot be guaranteed.

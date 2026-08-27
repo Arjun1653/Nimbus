@@ -143,5 +143,6 @@ container scheduler on top" — strong on its own).
 
 ## Status
 
-Not yet started — planning/spec stage complete (this brief + full SRS in `Nimbus_SRS.docx`).
-Next concrete step: begin Phase 1 (storage engine) — WAL + B-tree implementation in Go.
+Phase 1 (storage engine) is complete and demoed: the WAL-backed B-tree store, tests, benchmarks,
+and crash-recovery demo have all been verified. Next concrete step: begin Phase 2 (Raft
+consensus) after resolving the implementation-depth decision in `docs/STATUS.md`.

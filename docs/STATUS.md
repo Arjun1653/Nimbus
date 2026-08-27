@@ -31,6 +31,9 @@ Completed implementation work:
 Current implementation: custom B-tree index + checksummed WAL with fsync per mutation and replay
 on open. The storage test suite, benchmarks, and crash-recovery demo pass with Go 1.26.7.
 
+Code review also verified the WAL failure path: partial or unsynced mutations are rolled back
+before another write is accepted, and the store closes if rollback cannot be guaranteed.
+
 Crash-recovery demo verification on Windows: the writer was force-terminated after durable writes,
 then reopened successfully with `seq=24` and `records=24` from a 1,591-byte WAL.
 

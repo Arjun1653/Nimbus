@@ -32,6 +32,9 @@ type KV interface {
     // Seq returns the current WAL/version sequence number — used by Raft as
     // the log index it is replicating.
     Seq() uint64
+
+    // Close flushes and closes the local store.
+    Close() error
 }
 
 type Iterator interface {
@@ -88,9 +91,9 @@ timeRange)`, per FR-OBS-3/4.
 
 ## Notes
 
-- Only the L1→L2 interface is drafted right now because only Phase 1 is starting. Drafting the
-  others now would mean guessing shapes before the layer below is real — better to draft each one
-  right before its consuming phase starts, once the actual constraints are known.
+- Only the L1→L2 interface is stable right now because Phase 1 is complete and Phase 2 is next.
+  Drafting the others now would mean guessing shapes before the layer below is real — better to
+  draft each one right before its consuming phase starts, once the actual constraints are known.
 - All of these should end up as actual `.go` files (e.g. `storage/kv.go` containing just the
   interface) that implementations satisfy — not just prose in this doc. This doc explains *why*
   the shape is what it is; the code is the actual contract.
