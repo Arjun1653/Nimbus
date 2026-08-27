@@ -1,6 +1,6 @@
 # storage/ — Layer 1: Storage Engine
 
-**Status: 🟡 in progress — core implementation is present; Go verification is pending locally.**
+**Status: 🟡 in progress — core implementation is present and tests pass locally.**
 
 ## What this module is
 
@@ -11,8 +11,8 @@ first-principles learning objective (see `docs/PROJECT_BRIEF.md`, "Why this proj
 
 ## Interface to implement
 
-See `docs/INTERFACES.md` → "L1 → L2 boundary". Also mirrored as actual Go in `storage/kv.go` in
-this folder (interface only, no implementation yet).
+See `docs/INTERFACES.md` → "L1 → L2 boundary". It is mirrored as actual Go in `storage/kv.go` in
+this folder.
 
 ## Requirements this module must satisfy (from SRS §3.1)
 
@@ -54,5 +54,7 @@ anything the next session/agent needs to know.)*
   recovery, incomplete-tail truncation, and B-tree splits. WAL record layout is big-endian:
   sequence (8 bytes), flags (1), key length (4), value length (4), CRC-32 (4), magic (4), then
   key/value payload. A partial final record is truncated on open; a complete record with invalid
-  magic/checksum fails open. `go test ./...` remains unrun because no Go toolchain is installed
-  or exposed on this machine's PATH.
+  magic/checksum fails open.
+- 2026-08-28 — Installed Go 1.26.7 and verified the storage module with `go test ./...`; all
+  tests pass. Removed the invalid prototype-style `Open` declaration from `kv.go`, leaving the
+  implementation in `store.go` as the single definition.

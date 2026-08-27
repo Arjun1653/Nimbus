@@ -45,6 +45,3 @@ type Iterator interface {
 	Close() error
 }
 
-// Open opens (or creates) a KV store rooted at dir, replaying the WAL to
-// reach a consistent state before returning (FR-STORE-5).
-func Open(dir string) (KV, error)

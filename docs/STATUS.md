@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-08-20 — Phase 1 storage-engine implementation in progress.
+Last updated: 2026-08-28 — Phase 1 storage-engine implementation in progress.
 
 ## Milestone tracker
 
@@ -20,18 +20,19 @@ Last updated: 2026-08-20 — Phase 1 storage-engine implementation in progress.
 `AGENTS.md` for why (strict dependency order).
 
 Immediate next steps:
-1. Implement `storage/kv.go` — the `KV` interface (already drafted in `docs/INTERFACES.md`).
-2. Implement the WAL (append-only log, fsync before ack).
-3. Implement the B-tree index (in-memory, rebuilt from WAL on startup — or persisted, decide
-   during implementation and log the choice below).
-4. Wire `Get/Put/Delete/RangeScan` through both.
-5. Write the crash-recovery demo: kill `-9` mid-write, restart, replay WAL, verify state.
-6. Benchmark point reads/writes, document numbers (NFR 5.1 leaves the exact target open until
-   profiled).
+1. Run a point-read/write benchmark and document the measured numbers.
+2. Write the crash-recovery demo: interrupt a write, restart, replay WAL, and verify state.
+3. Decide whether the Phase 1 demo criteria are satisfied before starting Phase 2.
+
+Completed implementation work:
+- The `KV` interface, WAL, in-memory B-tree, and `Get/Put/Delete/RangeScan` wiring are complete.
+- The storage test suite passes with Go 1.26.7.
+
+Benchmark targets remain open because NFR 5.1 leaves the exact target open until profiled.
 
 Current implementation: custom B-tree index + checksummed WAL with fsync per mutation and replay
-on open. Tests have been written, but verification is pending until a Go 1.22+ toolchain is
-available on the development machine.
+on open. The storage test suite passes with Go 1.26.7. Remaining work is the benchmark and the
+crash-recovery demo.
 
 ## Decisions log
 
