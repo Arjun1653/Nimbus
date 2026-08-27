@@ -58,3 +58,6 @@ anything the next session/agent needs to know.)*
 - 2026-08-28 — Installed Go 1.26.7 and verified the storage module with `go test ./...`; all
   tests pass. Removed the invalid prototype-style `Open` declaration from `kv.go`, leaving the
   implementation in `store.go` as the single definition.
+- 2026-08-28 — Added `BenchmarkStorePut` and `BenchmarkStoreGet`. On a 13th Gen Intel Core
+  i5-13420H / Windows amd64, `Put` measured 82.2 µs/op and `Get` measured 131.9 ns/op with
+  `go test -run '^$' -bench='BenchmarkStore(Put|Get)$' -benchmem -benchtime=2s`.

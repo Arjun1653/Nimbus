@@ -20,13 +20,15 @@ Last updated: 2026-08-28 — Phase 1 storage-engine implementation in progress.
 `AGENTS.md` for why (strict dependency order).
 
 Immediate next steps:
-1. Run a point-read/write benchmark and document the measured numbers.
+1. Add and run a point-read/write benchmark and document the measured numbers.
 2. Write the crash-recovery demo: interrupt a write, restart, replay WAL, and verify state.
 3. Decide whether the Phase 1 demo criteria are satisfied before starting Phase 2.
 
 Completed implementation work:
 - The `KV` interface, WAL, in-memory B-tree, and `Get/Put/Delete/RangeScan` wiring are complete.
 - The storage test suite passes with Go 1.26.7.
+- Benchmark on a 13th Gen Intel Core i5-13420H / Windows amd64: `Put` 82.2 µs/op and `Get`
+   131.9 ns/op with `-benchtime=2s -benchmem`.
 
 Benchmark targets remain open because NFR 5.1 leaves the exact target open until profiled.
 
