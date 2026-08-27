@@ -1,33 +1,83 @@
 # Nimbus
 
-A self-hosted mini cloud platform, built as five layers from first principles: custom storage
-engine → self-implemented Raft consensus → container orchestrator → observability pipeline → AI
-ops agent, plus a React/TypeScript dashboard.
+Nimbus is a self-hosted mini cloud platform built from the ground up. The project brings
+together the parts that normally sit behind a cloud service: durable storage, replicated state,
+container scheduling, monitoring, and automated operations.
 
-**If you're an AI agent picking this up, read `AGENTS.md` first.**
+The implementation is deliberately layered. It starts with a custom key-value store, adds a
+self-implemented Raft consensus layer, and then builds a container orchestrator on top of the
+replicated state. Observability and an AI operations agent come later, with a React dashboard
+providing a view of the whole system.
+
+The goal is to understand and demonstrate how these pieces fit together, rather than hide the
+interesting parts behind existing infrastructure products.
+
+## How It Works
+
+Each layer has one responsibility and depends only on the layer below it:
+
+1. **Storage engine** stores data in a B-tree index backed by a checksummed write-ahead log.
+	Mutations are written and synced before they are acknowledged, and the index is rebuilt from
+	the log after a restart.
+2. **Consensus** will replicate storage across multiple nodes using Raft. It will handle leader
+	election, log replication, and majority-acknowledged writes.
+3. **Orchestrator** will use the replicated state to schedule workloads and keep the requested
+	number of containers running across cluster nodes.
+4. **Observability** will collect node, container, and application data and persist it through the
+	platform's storage interface.
+5. **AI operations agent** will inspect metrics and logs, explain incidents, and request safe
+	actions such as restarting or rescheduling a workload through the orchestrator API.
+
+The intended end-to-end demonstration is a three-node cluster recovering after one node goes
+down: Raft elects a new leader, workloads are rescheduled, the dashboard shows the interruption,
+and the operations agent records what happened and how it was handled.
 
 ## Docs
 
-- `docs/PROJECT_BRIEF.md` — condensed project context, fast to load
-- `docs/Nimbus_SRS.docx` — full formal spec
-- `docs/INTERFACES.md` — frozen contracts between layers
-- `docs/STATUS.md` — milestone tracker, current focus, decisions log
+- `docs/PROJECT_BRIEF.md` — project goals, architecture, data schemas, and technology choices
+- `docs/Nimbus_SRS.docx` — full formal specification
+- `docs/INTERFACES.md` — contracts between the layers
+- `docs/STATUS.md` — milestone tracker, current focus, and open decisions
+
+Each module also has a `CONTEXT.md` with its local design notes and current state.
 
 ## Layout
 
 ```
-storage/         # L1 — Go: WAL, B-tree index, KV API
-consensus/        # L2 — Go: Raft on top of storage/
-orchestrator/     # L3 — Go: control-plane scheduler + node-agent binary
-observability/    # L4 — Go: metrics/log collectors + query API
-agent/            # L5 — Python: LLM diagnosis + remediation logic
-dashboard/        # React + TypeScript frontend
-infra/            # Terraform: VPC, EC2 cluster, IAM, S3, ECR
+storage/          # L1 — Go: durable WAL-backed B-tree key-value store
+consensus/        # L2 — Go: Raft consensus built on the storage interface
+orchestrator/     # L3 — Go: control plane, scheduler, and node agent
+observability/    # L4 — Go: metrics and log collection/query API
+agent/            # L5 — Python: incident analysis and remediation requests
+dashboard/        # React + TypeScript: cluster and workload dashboard
+infra/            # Terraform: AWS networking and deployment infrastructure
 .github/workflows/ # CI/CD pipeline definitions
 ```
 
-Each module has its own `CONTEXT.md` — read the one for whichever module you're working in.
+The Go layers are separate modules so they can be built and tested independently. The storage
+interface is kept small and stable because it is the foundation for the layers above it.
+
+## Development
+
+Nimbus is being built in order from the storage layer upward. A layer is considered ready when it
+works on its own and has a small demonstration of the behavior it is meant to provide.
+
+For the current storage module:
+
+```powershell
+cd storage
+go test ./...
+```
+
+The storage tests cover persistence across restart, WAL recovery, incomplete log tails, ordered
+range scans, tombstones, and B-tree splits.
 
 ## Status
 
-Phase 1 (storage engine) is the current focus. See `docs/STATUS.md`.
+Phase 1, the storage engine, is in progress. The WAL, B-tree index, KV operations, and initial
+tests are implemented. The remaining Phase 1 work is to verify the module with Go, run the
+benchmark, and demonstrate recovery after an interrupted write.
+
+The consensus, orchestrator, observability, AI agent, and dashboard layers are planned but have
+not started yet. See `docs/STATUS.md` for the current milestone details and unresolved design
+decisions.
