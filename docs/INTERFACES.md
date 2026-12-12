@@ -29,8 +29,7 @@ type KV interface {
     Delete(key []byte) error // writes a tombstone, does not immediately reclaim space
     RangeScan(start, end []byte) (Iterator, error)
 
-    // Seq returns the current WAL/version sequence number — used by Raft as
-    // the log index it is replicating.
+    // Seq returns the current local WAL/version sequence number.
     Seq() uint64
 
     // Close flushes and closes the local store.
@@ -45,23 +44,38 @@ type Iterator interface {
 }
 ```
 
-Record format (from the SRS, §6.1): `key []byte`, `value []byte`, `version/seq uint64`
-(monotonically increasing — WAL ordering + Raft log index), `tombstone bool`.
+Record format: `key []byte`, `value []byte`, `version/seq uint64` (local WAL
+ordering), `tombstone bool`. Phase 2 keeps separate logical Raft indices because
+the local WAL also records term, vote, and state-machine writes. The L1 signatures
+are unchanged.
 
 ---
 
-## L2 → L3 boundary: the replicated-store API (⚪ not yet drafted)
+## L2 → L3 boundary: the replicated-store API (🟢 implemented and stable)
 
-Consumed by: the orchestrator control plane, to read/write desired-state workload specs and
-elect-aware operations (only the leader accepts writes).
+Consumed by the orchestrator control plane to store and reload desired state.
 
-Will need, at minimum: a `Propose(op)` call that only succeeds once committed to a majority, a
-way to read current committed state (likely just the `KV` interface again, since L2's whole job
-is making L1 fault-tolerant — L3 may see nearly the same interface as L1 plus leader/term
-metadata), and `Leader()`, `Term()`, `Members()` per FR-RAFT-5.
+```go
+// package consensus
+type ReplicatedStore interface {
+    Propose(context.Context, Command) (uint64, error)
+    Get(context.Context, []byte) ([]byte, bool, error)
+    RangeScan(context.Context, []byte, []byte) ([]Record, error)
+    ClusterStatus() ClusterStatus
+}
+```
 
-**Draft when Phase 2 begins** — don't guess the shape before Raft's actual implementation forces
-the real questions (e.g. does Propose block until committed, or is it async with a callback?).
+- `Command` contains `Key, Value []byte` and `Delete bool`. Successful proposals
+  return the committed Raft log index after majority replication and durable local
+  application. A timeout or leadership change after submission leaves the result
+  unknown. The encoded command limit is 256 KiB.
+- `Get` and `RangeScan` are leader-only, linearizable reads. `RangeScan` returns
+  copied `Record{Key, Value}` pairs in byte order over `[start, end)`. An empty
+  bound is unbounded. A replica that is a follower or candidate returns
+  `ErrNotLeader`.
+- `ClusterStatus` reports the local node ID, role and term, the last known
+  leader ID, the commit and applied indices, and fixed membership. An empty leader
+  ID means the replica has no current hint.
 
 ---
 
@@ -91,9 +105,8 @@ timeRange)`, per FR-OBS-3/4.
 
 ## Notes
 
-- Only the L1→L2 interface is stable right now because Phase 1 is complete and Phase 2 is next.
-  Drafting the others now would mean guessing shapes before the layer below is real — better to
-  draft each one right before its consuming phase starts, once the actual constraints are known.
+- The L1→L2 and L2→L3 interfaces are implemented. Draft the later interfaces as
+  their phases begin, once the actual constraints are known.
 - All of these should end up as actual `.go` files (e.g. `storage/kv.go` containing just the
   interface) that implementations satisfy — not just prose in this doc. This doc explains *why*
   the shape is what it is; the code is the actual contract.

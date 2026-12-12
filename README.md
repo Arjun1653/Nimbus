@@ -19,7 +19,7 @@ Each layer has one responsibility and depends only on the layer below it:
 1. **Storage engine** stores data in a B-tree index backed by a checksummed write-ahead log.
 	Mutations are written and synced before they are acknowledged, and the index is rebuilt from
 	the log after a restart.
-2. **Consensus** will replicate storage across multiple nodes using Raft. It will handle leader
+2. **Consensus** replicates storage across multiple nodes using Raft. It handles leader
 	election, log replication, and majority-acknowledged writes.
 3. **Orchestrator** will use the replicated state to schedule workloads and keep the requested
 	number of containers running across cluster nodes.
@@ -95,8 +95,13 @@ each mutation, so records written before termination should be replayed after re
 ## Status
 
 Phase 1, the storage engine, is complete. The WAL, B-tree index, KV operations, tests, benchmarks,
-and crash-recovery demo are implemented and verified. The next step is the Raft consensus layer.
+and crash-recovery demo are implemented and verified.
 
-The consensus, orchestrator, observability, AI agent, and dashboard layers are planned but have
-not started yet. See `docs/STATUS.md` for the current milestone details and unresolved design
-decisions.
+Phase 2 adds a fixed-membership Raft cluster with automatic leader election, majority write
+acknowledgment, and restart recovery. Run the three-process demo from `consensus/`:
+
+```powershell
+go test -run '^TestProcessFailover$' -count=1 -v ./cmd/raftnode
+```
+
+See `docs/STATUS.md` for the remaining milestones and open decisions.

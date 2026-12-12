@@ -82,7 +82,7 @@ the AI agent (L5), where the LLM/tooling ecosystem is stronger.
 # Layer 1 — storage engine record
 key: bytes
 value: bytes
-version/seq: monotonically increasing int   (WAL ordering + Raft log index)
+version/seq: monotonically increasing int   (local WAL ordering)
 tombstone: bool                              (marks deletes for correct replication)
 
 # Layer 3 — cluster metadata (stored via L1/L2)
@@ -125,10 +125,7 @@ container scheduler on top" — strong on its own).
 
 ## Open decisions (not yet resolved — flag if asked to help decide)
 
-1. **Raft implementation depth** — minimal (leader election + log replication + basic recovery)
-   vs. full (add log compaction/snapshotting, membership changes). Leaning minimal first,
-   snapshotting as a later stretch.
-2. **Observability storage** — reuse the Layer 1 storage engine for metrics/logs (reinforces
+1. **Observability storage** — reuse the Layer 1 storage engine for metrics/logs (reinforces
    "one platform, one storage technology") vs. fall back to a lightweight dedicated time-series
    library if L1 doesn't perform well for that access pattern once benchmarked in Phase 4.
 
@@ -143,6 +140,6 @@ container scheduler on top" — strong on its own).
 
 ## Status
 
-Phase 1 (storage engine) is complete and demoed: the WAL-backed B-tree store, tests, benchmarks,
-and crash-recovery demo have all been verified. Next concrete step: begin Phase 2 (Raft
-consensus) after resolving the implementation-depth decision in `docs/STATUS.md`.
+The storage engine and minimal Raft cluster have been implemented and demoed. Raft uses
+fixed membership, and snapshotting and membership changes are deferred. See `docs/STATUS.md`
+for verified results and the next milestone.

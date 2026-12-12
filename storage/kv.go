@@ -28,9 +28,8 @@ type KV interface {
 	// [start, end).
 	RangeScan(start, end []byte) (Iterator, error)
 
-	// Seq returns the current WAL/version sequence number. This becomes the
-	// Raft log index once Layer 2 exists — every mutation must increment it
-	// monotonically (SRS §6.1: version/seq).
+	// Seq returns the current local WAL/version sequence number. Each mutation
+	// increments it. Raft tracks its logical log indices separately.
 	Seq() uint64
 
 	// Close flushes and closes the underlying WAL/index files.
@@ -44,4 +43,3 @@ type Iterator interface {
 	Value() []byte
 	Close() error
 }
-

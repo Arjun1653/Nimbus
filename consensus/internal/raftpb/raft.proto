@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package nimbus.raft.v1;
+option go_package = "github.com/apadewar/nimbus/consensus/internal/raftpb";
+
+service Peer {
+  rpc RequestVote(VoteRequest) returns (VoteResponse);
+  rpc AppendEntries(AppendRequest) returns (AppendResponse);
+}
+
+message VoteRequest {
+  uint64 term = 1;
+  string candidate_id = 2;
+  uint64 last_log_index = 3;
+  uint64 last_log_term = 4;
+}
+
+message VoteResponse {
+  uint64 term = 1;
+  bool granted = 2;
+}
+
+message Entry {
+  uint64 term = 1;
+  bytes data = 2;
+}
+
+message AppendRequest {
+  uint64 term = 1;
+  string leader_id = 2;
+  uint64 prev_log_index = 3;
+  uint64 prev_log_term = 4;
+  repeated Entry entries = 5;
+  uint64 leader_commit = 6;
+}
+
+message AppendResponse {
+  uint64 term = 1;
+  bool success = 2;
+}
+
+service Store {
+  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc Propose(CommandRequest) returns (CommandResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+}
+
+message StatusRequest {}
+
+enum Role {
+  FOLLOWER = 0;
+  CANDIDATE = 1;
+  LEADER = 2;
+}
+
+message StatusResponse {
+  string id = 1;
+  string leader_id = 2;
+  Role role = 3;
+  uint64 term = 4;
+  uint64 commit_index = 5;
+  uint64 applied_index = 6;
+  repeated string members = 7;
+}
+
+message CommandRequest {
+  bytes key = 1;
+  bytes value = 2;
+  bool delete = 3;
+}
+
+message CommandResponse {
+  uint64 index = 1;
+}
+
+message GetRequest {
+  bytes key = 1;
+}
+
+message GetResponse {
+  bytes value = 1;
+  bool found = 2;
+}

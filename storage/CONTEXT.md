@@ -24,9 +24,9 @@ this folder.
 
 ## Record format (SRS §6.1)
 
-`key []byte`, `value []byte`, `version/seq uint64` (monotonic, doubles as WAL order and future
-Raft log index), `tombstone bool` (marks deletes — needed later so L2 replicates deletes
-correctly, not just drops them locally).
+`key []byte`, `value []byte`, `version/seq uint64` (local WAL order),
+`tombstone bool` (marks deletes). Raft tracks separate logical log indices and replicates
+delete commands.
 
 ## Phase 1 demo target
 
@@ -45,6 +45,9 @@ show WAL recovery brings it back to a consistent state with no corruption.
 
 *(Append a short note here at the end of each work session — what got done, what's half-finished,
 anything the next session/agent needs to know.)*
+
+- 2026-12-12 — Reviewed project scope and repository inventory; `go test ./...` passed. No storage
+  implementation changes. Phase 2 remains blocked on the open Raft implementation-depth decision.
 
 - 2026-08-20 — Module scaffolded. Nothing implemented yet. `kv.go` has the interface stub only.
 - 2026-08-20 — Implemented a first working store: an append-only, checksummed WAL with
@@ -67,3 +70,5 @@ anything the next session/agent needs to know.)*
   passed. Next work moves to the consensus layer.
 - 2026-08-28 — Code review fixed the WAL mutation failure path: partial or unsynced records are
   rolled back before another write is accepted; the store closes if rollback cannot be guaranteed.
+- 2026-12-12 — Clarified the `Seq()` comment to reflect its actual local WAL semantics.
+  Raft owns its log indices. The L1 interface signatures and implementation are unchanged.
