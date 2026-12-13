@@ -93,3 +93,10 @@ protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=p
   orchestrator can host a TLS Raft member and use its existing `ReplicatedStore`
   interface. The peer-only startup option prevents raw store RPC access on
   control-plane members. The Phase 2 standalone server retains its demo API.
+- 2026-12-13 — Replaced per-read log entries with fresh majority acknowledgments.
+  Reads wait for this term's opening no-op and all earlier proposals to apply.
+  Each peer reply covers only reads waiting when the request was prepared.
+  Delayed replies, overlapping reads, isolation and a leadership change are
+  covered. Repeated reads leave both local WAL sequences unchanged. Fatal
+  application or persistence failures now reach the host through `Member.Done`.
+  Writes still rewrite the Raft log and state-machine values.

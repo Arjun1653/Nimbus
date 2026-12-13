@@ -72,3 +72,10 @@ anything the next session/agent needs to know.)*
   rolled back before another write is accepted; the store closes if rollback cannot be guaranteed.
 - 2026-12-12 — Clarified the `Seq()` comment to reflect its actual local WAL semantics.
   Raft owns its log indices. The L1 interface signatures and implementation are unchanged.
+- 2026-12-13 — Fixed header-only torn records, made the 1 GiB key-plus-value
+  limit consistent on write and replay, and added an exclusive OS lock before
+  replay. Close the first store before opening its directory again. The WAL
+  format is unchanged. Recovery now has a test at every byte cut of a record,
+  including a subsequent write and second reopen. Three forced writer exits on
+  Windows recovered 212, 437 and 658 records with matching sequences. Range
+  snapshots share immutable buffers internally and still return copies.

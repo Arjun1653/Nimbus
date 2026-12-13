@@ -131,6 +131,9 @@ func readQuery(r *http.Request) (TimeRange, int, error) {
 	var err error
 	if q.Has("limit") {
 		limit, err = strconv.Atoi(q.Get("limit"))
+		if limit <= 0 {
+			return TimeRange{}, 0, ErrInvalidQuery
+		}
 	}
 	if startErr != nil || endErr != nil || err != nil {
 		return TimeRange{}, 0, ErrInvalidQuery

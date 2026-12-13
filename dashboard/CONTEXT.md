@@ -1,6 +1,6 @@
 # dashboard/ — React/TypeScript Dashboard
 
-**Status: Phase 4 cluster and telemetry dashboard implemented.**
+**Status: Cluster, telemetry and incident views implemented and demoed.**
 
 ## What this module will be
 
@@ -39,3 +39,12 @@ and agent failure, using a temporary reader certificate. See
 Phase 5 adds the Incident log panel when the dashboard is served by the ops
 agent. It shows the diagnosis, proposed or attempted action, observed outcome,
 and the incident timeline. See `agent/CONTEXT.md` for the mock and live demos.
+
+## Session log
+
+- 2026-12-13 — The dashboard treats observations older than 30 seconds as stale
+  and counts a replica only when its assignment and fresh node telemetry agree.
+  Polling requests time out so the UI can retry. The Chrome demos exercised
+  container logs, real node failure and recovery, a frozen overview, incident
+  timeline expansion and a 390-pixel viewport. The dashboard expects the
+  collector to poll more frequently than the freshness threshold.

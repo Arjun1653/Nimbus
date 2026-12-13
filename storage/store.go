@@ -28,9 +28,14 @@ func Open(dir string) (KV, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open WAL: %w", err)
 	}
+	// Replay may truncate a torn write, so exclude other writers before reading.
+	if err := lockWAL(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("lock WAL for exclusive use: %w", err)
+	}
 	s := &store{index: newBTree(), wal: file}
 	s.seq, err = replayWAL(file, func(r walRecord) {
-		s.index.set(item{key: bytes.Clone(r.key), value: bytes.Clone(r.value), tombstone: r.tombstone})
+		s.index.set(item{key: r.key, value: r.value, tombstone: r.tombstone})
 	})
 	if err != nil {
 		_ = file.Close()
@@ -66,6 +71,9 @@ func (s *store) mutate(key, value []byte, tombstone bool) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("storage: store is closed")
+	}
+	if uint64(len(key))+uint64(len(value)) > maxPayload {
+		return errors.New("storage: WAL record is too large")
 	}
 	record := walRecord{seq: s.seq + 1, key: bytes.Clone(key), value: bytes.Clone(value), tombstone: tombstone}
 	encoded, err := encodeRecord(record)

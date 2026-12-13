@@ -68,6 +68,8 @@ type Replica struct {
 	leaderID                         string
 	electionDeadline, quorumDeadline time.Time
 	contact                          map[string]time.Time
+	lastProposed, readRound          uint64
+	readAck                          map[string]uint64
 	vote                             VoteRequest
 	changed                          chan struct{}
 	err                              error
@@ -195,10 +197,13 @@ func (r *Replica) tick() {
 func (r *Replica) leadLocked() {
 	// Commit an entry in this term even on an idle cluster. This allows any
 	// committed prefix from previous terms to be recovered and applied.
-	if _, err := r.node.Propose(nil); err != nil {
+	index, err := r.node.Propose(nil)
+	if err != nil {
 		r.failLocked(err)
 		return
 	}
+	r.lastProposed = index
+	r.readAck = make(map[string]uint64)
 	r.leaderID = r.node.id
 	r.contact = make(map[string]time.Time)
 	r.quorumDeadline = time.Now().Add(electionMin)
@@ -244,6 +249,8 @@ func (r *Replica) runPeer(peer string) {
 			}
 		case role == Leader:
 			req, err := r.node.AppendFor(peer)
+			// Only reads already waiting before this RPC was sent can use its reply.
+			round := r.readRound
 			r.mu.Unlock()
 			if err != nil {
 				return
@@ -252,7 +259,7 @@ func (r *Replica) runPeer(peer string) {
 			resp, err := r.transport.AppendEntries(ctx, peer, req)
 			cancel()
 			if err == nil {
-				r.recordAppend(peer, req, resp)
+				r.recordAppend(peer, req, resp, round)
 			}
 		default:
 			r.mu.Unlock()
@@ -283,7 +290,7 @@ func (r *Replica) recordVote(peer string, term uint64, resp VoteResponse) {
 	}
 }
 
-func (r *Replica) recordAppend(peer string, req AppendRequest, resp AppendResponse) {
+func (r *Replica) recordAppend(peer string, req AppendRequest, resp AppendResponse, round uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
@@ -295,8 +302,13 @@ func (r *Replica) recordAppend(peer string, req AppendRequest, resp AppendRespon
 		return
 	}
 	role, term, commit := r.node.Status()
+	readProgress := false
 	if role == Leader && req.Term == term && resp.Term == term {
 		r.contact[peer] = time.Now()
+		if resp.Success && round > r.readAck[peer] {
+			r.readAck[peer] = round
+			readProgress = true
+		}
 	}
 	if term > oldTerm {
 		r.leaderID = ""
@@ -306,7 +318,7 @@ func (r *Replica) recordAppend(peer string, req AppendRequest, resp AppendRespon
 			r.failLocked(err)
 		}
 	}
-	if before != role || oldTerm != term || oldCommit != commit {
+	if readProgress || before != role || oldTerm != term || oldCommit != commit {
 		r.notifyLocked()
 	}
 }
@@ -393,15 +405,15 @@ func (r *Replica) Propose(ctx context.Context, command Command) (uint64, error) 
 	if len(data) > maxCommandSize {
 		return 0, ErrCommandTooLarge
 	}
-	return r.commit(ctx, data)
+	return r.barrier(ctx, data)
 }
 
-// Get uses a committed barrier to provide a linearizable read from the leader.
+// Get confirms leadership with a fresh quorum before reading applied state.
 func (r *Replica) Get(ctx context.Context, key []byte) ([]byte, bool, error) {
 	if len(key) == 0 {
 		return nil, false, errors.New("consensus: empty key")
 	}
-	if _, err := r.commit(ctx, nil); err != nil {
+	if _, err := r.barrier(ctx, nil); err != nil {
 		return nil, false, err
 	}
 	value, found := r.machine.Get(key)
@@ -414,13 +426,26 @@ func (r *Replica) RangeScan(ctx context.Context, start, end []byte) ([]Record, e
 	if len(end) > 0 && bytes.Compare(start, end) > 0 {
 		return nil, errors.New("consensus: range start is after end")
 	}
-	if _, err := r.commit(ctx, nil); err != nil {
+	if _, err := r.barrier(ctx, nil); err != nil {
 		return nil, err
 	}
 	return r.machine.scan(start, end)
 }
 
-func (r *Replica) commit(ctx context.Context, data []byte) (uint64, error) {
+func (r *Replica) readConfirmedLocked(round uint64) bool {
+	votes := 1 // the leader itself
+	for _, confirmed := range r.readAck {
+		if confirmed >= round {
+			votes++
+		}
+	}
+	return votes >= r.node.majority()
+}
+
+// A nil command is a read. Wait for this term's opening no-op and all prior
+// proposals (including timed-out ones) to be applied, and for a majority
+// to answer heartbeats sent after the read began. No clock lease is used.
+func (r *Replica) barrier(ctx context.Context, data []byte) (uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -433,15 +458,23 @@ func (r *Replica) commit(ctx context.Context, data []byte) (uint64, error) {
 	if role != Leader {
 		return 0, ErrNotLeader
 	}
-	index, err := r.node.Propose(data)
-	if err != nil {
-		r.failLocked(err)
-		return 0, err
+	var round uint64
+	if data == nil {
+		r.readRound++
+		round = r.readRound
+	} else {
+		index, err := r.node.Propose(data)
+		if err != nil {
+			r.failLocked(err)
+			return 0, err
+		}
+		r.lastProposed = index
+		if err := r.applyLocked(); err != nil {
+			r.failLocked(err)
+			return 0, err
+		}
 	}
-	if err := r.applyLocked(); err != nil {
-		r.failLocked(err)
-		return 0, err
-	}
+	index := r.lastProposed
 	for {
 		if r.err != nil {
 			return 0, r.err
@@ -450,7 +483,7 @@ func (r *Replica) commit(ctx context.Context, data []byte) (uint64, error) {
 		if role != Leader || currentTerm != term {
 			return 0, ErrNotLeader
 		}
-		if r.machine.Applied() >= index {
+		if r.machine.Applied() >= index && (data != nil || r.readConfirmedLocked(round)) {
 			return index, nil
 		}
 		changed := r.changed

@@ -2,11 +2,12 @@ import json
 import tempfile
 import time
 import unittest
+from http.client import IncompleteRead
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from nimbus_agent.client import ApiError
+from nimbus_agent.client import ApiError, Client
 from nimbus_agent.journal import Journal, stamp
 from nimbus_agent.model import ClaudeModel, Diagnosis, MockModel, ModelError
 from nimbus_agent.ops import Supervisor
@@ -61,7 +62,12 @@ def snapshot(now, *, down=False, moved=False, crashing=False, high=False):
         (node_b if moved else node_a)["containers"] = [
             {"workload_id": "web", "id": container, "state": "restarting"},
         ]
+    else:
+        (node_b if moved else node_a)["containers"] = [
+            {"workload_id": "web", "id": container, "state": "running"},
+        ]
     return {
+        "observed_at": stamp(now),
         "cluster_reachable": True,
         "cluster": {"leader_id": "b" if down else "a", "workloads": [{
             "spec": {"workload_id": "web", "image": "nginx:alpine", "desired_state": "running", "replica_count": 1},
@@ -120,6 +126,95 @@ class AgentTest(unittest.TestCase):
         self.tick(runner, 7)
         self.assertEqual(self.journal.list(), [])
         self.assertEqual(model.calls, [])
+
+    def test_cached_outage_cannot_confirm_or_spend(self):
+        model = CountingModel()
+        runner = self.supervisor(model)
+        self.tick(runner)
+        self.tick(runner, 1, down=True, moved=True)
+        for offset in (4, 6, 32):
+            runner.tick(self.now + offset)
+        self.assertEqual(model.calls, [])
+        self.assertEqual(self.journal.list(), [])
+        self.tick(runner, 33, down=True, moved=True)
+        self.assertEqual(self.journal.list(), [], "stale polls must break the confirmation period")
+
+    def test_running_assignment_without_actual_container_is_not_recovery(self):
+        runner = self.supervisor(MockModel())
+        self.tick(runner)
+        self.tick(runner, 1, down=True)
+        self.obs.state = snapshot(self.now + 4, down=True, moved=True)
+        self.obs.state["nodes"]["b"]["sample"]["containers"] = []
+        runner.tick(self.now + 4)
+        incident, = self.journal.list()
+        self.assertNotEqual(incident["phase"], "resolved")
+        self.tick(runner, 6, down=True, moved=True)
+        self.assertEqual(self.journal.list()[0]["phase"], "resolved")
+
+    def test_container_confirmation_and_approval_are_target_specific(self):
+        runner = self.supervisor(MockModel())
+        self.tick(runner, 0, crashing=True)
+        self.tick(runner, 1, crashing=True)
+        self.tick(runner, 2, crashing=True, moved=True)
+        self.assertEqual(self.journal.list(), [])
+        self.tick(runner, 3, crashing=True, moved=True)
+        self.tick(runner, 4, crashing=True, moved=True)
+        incident, = self.journal.list()
+        with patch("nimbus_agent.ops.time.time", return_value=self.now + 4):
+            self.assertFalse(runner.approve(incident["incident_id"], automated=True))
+            self.obs.state["observed_at"] = stamp(self.now - 90)
+            self.assertFalse(runner.approve(incident["incident_id"]))
+        self.assertFalse(self.control.applied)
+
+    def test_incomplete_http_response_is_contained(self):
+        class Opener:
+            def open(self, request, timeout):
+                raise IncompleteRead(b"partial")
+
+        client = Client.__new__(Client)
+        client._opener = Opener()
+        with self.assertRaises(ApiError):
+            client.request("https://example.invalid", "/v1/overview")
+        with self.assertRaises(ModelError):
+            ClaudeModel("test", "fake-key", Opener()).diagnose({}, ("none",))
+
+    def test_age_is_rechecked_after_slow_evidence_and_approval_reads(self):
+        model = CountingModel()
+        runner = self.supervisor(model)
+        self.tick(runner, high=True)
+        self.tick(runner, 1, high=True)
+        with patch("nimbus_agent.ops.time.time", return_value=self.now + 40):
+            self.tick(runner, 2, high=True)
+        self.assertEqual(model.calls, [])
+        self.assertIn("expired", self.journal.list()[0]["model_note"])
+
+        runner = self.supervisor(MockModel())
+        for offset in (3, 4, 5):
+            self.tick(runner, offset, crashing=True)
+        incident = self.journal.list()[0]
+        with patch("nimbus_agent.ops.time.time", side_effect=[self.now + 6, self.now + 901]):
+            self.assertFalse(runner.approve(incident["incident_id"]))
+        self.assertEqual(self.control.applied, [])
+
+    def test_automated_restart_once_and_only_if_enabled(self):
+        runner = self.supervisor(MockModel(), autonomous_restart=True)
+        for offset in (0, 1, 2, 3):
+            with patch("nimbus_agent.ops.time.time", return_value=self.now + offset):
+                self.tick(runner, offset, crashing=True)
+        self.assertEqual(self.control.applied, [("b", "restart", "web", "one")])
+        self.assertEqual(self.journal.list()[0]["phase"], "action_accepted")
+        self.tick(runner, 4)
+        self.assertEqual(self.journal.list()[0]["phase"], "resolved")
+        for offset in (5, 6, 7):
+            with patch("nimbus_agent.ops.time.time", return_value=self.now + offset):
+                self.tick(runner, offset, crashing=True)
+        self.assertEqual(len(self.control.applied), 1, "restart cooldown is per replica")
+
+    def test_demo_budget_does_not_reset_at_utc_midnight(self):
+        first = self.journal.open({"fingerprint": "a", "symptom": "first"}, self.now)
+        second = self.journal.open({"fingerprint": "b", "symptom": "second"}, self.now + 86400)
+        self.assertIsNone(self.journal.reserve_call(first, self.now, 1, 0, total_limit=1))
+        self.assertIn("budget", Journal(self.path).reserve_call(second, self.now + 86400, 1, 0, total_limit=1))
 
     def test_persistent_daily_budget_and_cooldown(self):
         first = self.journal.open({"fingerprint": "a", "symptom": "example"}, self.now)

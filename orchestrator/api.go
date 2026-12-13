@@ -7,6 +7,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+
+	"github.com/distribution/reference"
 )
 
 var (
@@ -82,11 +84,23 @@ var workloadIDPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])
 const maxReplicas = 64
 
 func (spec WorkloadSpec) validate() error {
+	if err := spec.validateStored(); err != nil {
+		return err
+	}
+	if _, err := reference.ParseAnyReference(spec.Image); err != nil {
+		return errors.New("orchestrator: invalid Docker image reference")
+	}
+	return nil
+}
+
+// Older controllers accepted malformed image references. Keep those records
+// readable so an operator can correct them and other workloads can reconcile.
+func (spec WorkloadSpec) validateStored() error {
 	if !workloadIDPattern.MatchString(spec.ID) {
 		return errors.New("orchestrator: workload ID must be a lowercase DNS label")
 	}
 	if len(spec.Image) == 0 || len(spec.Image) > 512 || strings.ContainsAny(spec.Image, " \t\r\n\x00") {
-		return errors.New("orchestrator: image must be a nonempty image reference without whitespace")
+		return errors.New("orchestrator: invalid Docker image reference")
 	}
 	if spec.ReplicaCount < 0 || spec.ReplicaCount > maxReplicas {
 		return errors.New("orchestrator: replica count must be between 0 and 64")

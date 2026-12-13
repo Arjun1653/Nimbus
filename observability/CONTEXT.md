@@ -81,3 +81,10 @@ term storage choice remains open pending a sustained log-heavy profile.
   workload and container telemetry, and the dashboard. Added a process-failure
   demo and initial KV benchmarks. The Chrome check confirmed that the same open
   dashboard updated through the outage and replica restoration.
+- 2026-12-13 — Added the optional `observed_at` overview field with Arjun's
+  approval. It identifies a collection cycle even if every node probe fails.
+  Container and workload CPU deltas skip the gap across an outage. Log pulls
+  share a two-second deadline and at most eight workers. An oversized window
+  retries with fewer lines and reports incomplete coverage. Explicit zero
+  query limits are invalid. Chrome verified failover, log selection and a
+  stale overview. Retention and the long-term storage choice remain open.

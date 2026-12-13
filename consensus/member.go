@@ -106,6 +106,19 @@ func StartMember(cfg MemberConfig) (_ *Member, err error) {
 	server := newRPCServer(replica, cfg.TLS, !cfg.PeerOnly)
 	cleanup = append(cleanup, func() error { server.Stop(); return nil })
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
+	go func() {
+		// A fatal persistence or application error cancels the replica even
+		// while the gRPC listener is healthy. Surface it to the host as well.
+		served := make(chan error, 1)
+		go func() { served <- server.Serve(listener) }()
+		select {
+		case err := <-served:
+			done <- err
+		case <-replica.ctx.Done():
+			replica.mu.Lock()
+			done <- replica.err
+			replica.mu.Unlock()
+		}
+	}()
 	return &Member{Store: replica, Done: done, close: closeAll}, nil
 }

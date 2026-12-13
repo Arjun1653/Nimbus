@@ -140,7 +140,6 @@ container scheduler on top" — strong on its own).
 
 ## Status
 
-Storage, Raft, container orchestration and observability have been implemented
-and demoed. The Phase 4 demo kills a control plane and agent while the open
-dashboard shows leader replacement and Docker container rescheduling. See
-`docs/STATUS.md` for verified results and the next milestone.
+All five layers have run in the local failover demo. The Phase 5 monitor used
+the mock provider and confirmed recovery in the dashboard. Live Claude
+verification remains pending. See `docs/STATUS.md` for results and remaining limits.

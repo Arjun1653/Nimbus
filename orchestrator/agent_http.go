@@ -188,6 +188,9 @@ func (a *RemoteAgent) Observe(ctx context.Context) (map[ReplicaID]ContainerState
 	if err := a.readJSON(ctx, "/v1/containers", &containers); err != nil {
 		return nil, err
 	}
+	if containers == nil {
+		return nil, errors.New("orchestrator: missing agent container report")
+	}
 	report := make(map[ReplicaID]ContainerState, len(containers))
 	for _, state := range containers {
 		if _, exists := report[state.ReplicaID]; exists {
@@ -263,6 +266,9 @@ func (a *RemoteAgent) call(ctx context.Context, method, path string, body io.Rea
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusConflict {
 		return nil, ErrStaleTerm
+	}
+	if resp.StatusCode == http.StatusRequestEntityTooLarge && method == http.MethodGet {
+		return nil, ErrLogWindowTooLarge
 	}
 	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	return nil, fmt.Errorf("orchestrator: agent returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))

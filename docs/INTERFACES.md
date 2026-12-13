@@ -161,6 +161,9 @@ a container or workload. Workload totals sum resource observations from
 currently assigned running containers that reported a sample. Logs include the
 source stream and identify truncated lines. Node and container metric history
 outlives a collector restart. Overview and recent events reflect its current run.
+After the first poll, the overview includes an optional RFC 3339 `observed_at`
+timestamp for that collection cycle, even if all node probes failed. Fetching
+the same snapshot again does not change this timestamp.
 
 ---
 

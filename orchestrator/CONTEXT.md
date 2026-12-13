@@ -131,3 +131,9 @@ curl --cacert ca.pem --cert operator.pem --key operator.key \
   on node agents for the collector's certificate SAN. The Phase 3 control
   contract was extended with separate routes. Its existing methods and roles
   retain their behavior.
+- 2026-12-13 — Scale-down and stop discard obsolete per-slot moves, restarts
+  and assignments. Heartbeat grace periods reset on a new leader term. The
+  controller checks for a term change between reading and submitting a change.
+  Invalid Docker references are rejected on submission, and older records
+  remain readable for correction. The standalone Docker failover, cleanup,
+  role checks and all three remediation actions passed again.

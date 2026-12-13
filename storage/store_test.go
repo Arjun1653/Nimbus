@@ -124,6 +124,112 @@ func TestRecoveryDiscardsIncompleteTail(t *testing.T) {
 	}
 }
 
+func TestCrashAtEveryRecordBoundary(t *testing.T) {
+	first, err := encodeRecord(walRecord{seq: 1, key: []byte("stable"), value: []byte("one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := encodeRecord(walRecord{seq: 2, key: []byte("second"), value: []byte("two")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cut := 0; cut <= len(next); cut++ {
+		t.Run(fmt.Sprint(cut), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, walFileName), append(first, next[:cut]...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			db, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Put([]byte("after"), []byte("recovered")); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db, err = Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			for key, want := range map[string]string{"stable": "one", "after": "recovered", "second": "two"} {
+				value, found, err := db.Get([]byte(key))
+				expected := key != "second" || cut == len(next)
+				if err != nil || found != expected || (found && string(value) != want) {
+					t.Fatalf("read %s = %q, found %v, error %v", key, value, found, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWALExclusiveWriter(t *testing.T) {
+	dir := t.TempDir()
+	first, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if other, err := Open(dir); err == nil {
+		other.Close()
+		t.Fatal("two writers can assign the same sequence number")
+	}
+}
+
+func TestRangeSnapshotDoesNotAliasMutableBuffers(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	key, value := []byte("key"), []byte("value")
+	if err := db.Put(key, value); err != nil {
+		t.Fatal(err)
+	}
+	it, err := db.RangeScan(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer it.Close()
+	key[0], value[0] = 'X', 'X'
+	if err := db.Put([]byte("key"), []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if !it.Next() {
+		t.Fatal("lost snapshot")
+	}
+	it.Key()[0], it.Value()[0] = 'Y', 'Y'
+	if string(it.Key()) != "key" || string(it.Value()) != "value" {
+		t.Fatal("snapshot changed")
+	}
+	v, found, err := db.Get([]byte("key"))
+	if err != nil || !found || string(v) != "new" {
+		t.Fatalf("new value: %q %v %v", v, found, err)
+	}
+}
+
+func TestCompleteWALCorruptionFailsWithoutTruncation(t *testing.T) {
+	dir := t.TempDir()
+	record, err := encodeRecord(walRecord{seq: 1, key: []byte("key"), value: []byte("value")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record[len(record)-1] ^= 1
+	path := filepath.Join(dir, walFileName)
+	if err := os.WriteFile(path, record, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if db, err := Open(dir); err == nil {
+		db.Close()
+		t.Fatal("accepted bad checksum")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(record, got) {
+		t.Fatalf("damaged WAL was modified: %v", err)
+	}
+}
+
 func TestBTreeSplitAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	store, err := Open(dir)

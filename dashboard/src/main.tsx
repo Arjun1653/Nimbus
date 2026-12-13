@@ -8,6 +8,7 @@ type Node = { reachable: boolean; sample?: Sample; log_error?: string };
 type Assignment = { slot: number; node_id?: string; container_id?: string; status: string };
 type Workload = { spec: { workload_id: string; image: string; replica_count: number; desired_state: string }; assignments: Assignment[] | null };
 type Snapshot = {
+  observed_at?: string;
   cluster?: { leader_id: string; term: number; members: string[]; workloads: Workload[] };
   cluster_reachable: boolean;
   nodes: Record<string, Node>;
@@ -27,9 +28,22 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-d
 const showTime = (value: string) => clock.format(new Date(value));
 const memory = (bytes: number) => bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + ' GiB' : Math.round(bytes / 1024 ** 2) + ' MiB';
 const pollMs = 3000;
+const maxAgeMs = 30_000;
+
+function fresh(at?: string) {
+  if (!at) return false;
+  const age = Date.now() - Date.parse(at);
+  return age >= -5000 && age <= maxAgeMs;
+}
+
+function request(path: string, signal: AbortSignal) {
+  return fetch('/v1/' + path, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]), cache: 'no-store',
+  });
+}
 
 async function load<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch('/v1/' + path, { signal, cache: 'no-store' });
+  const response = await request(path, signal);
   if (!response.ok) throw new Error('HTTP ' + response.status);
   return await response.json() as T;
 }
@@ -44,7 +58,7 @@ function useOverview() {
       try {
         const value = await load<Snapshot>('overview', controller.signal);
         setSnapshot(value);
-        setError('');
+        setError(value.observed_at && !fresh(value.observed_at) ? 'The collector snapshot is stale. Waiting for fresh observations…' : '');
       } catch {
         if (!controller.signal.aborted) setError('The collector could not be reached. Retrying…');
       }
@@ -107,8 +121,17 @@ function App() {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [node, container, workloadID, minutes, selectedKey]);
 
-  const online = nodeIDs.filter((id) => snapshot?.nodes[id].reachable).length;
-  const running = workloads.reduce((count, item) => count + (item.assignments ?? []).filter((slot) => slot.status === 'running').length, 0);
+  const onlineNow = (entry?: Node) => !error && entry?.reachable && fresh(entry.sample?.at);
+  const clusterLive = !error && snapshot?.cluster_reachable;
+  const online = nodeIDs.filter((id) => onlineNow(snapshot?.nodes[id])).length;
+  const confirmed = (item: Workload, slot: Assignment) => {
+    const entry = slot.node_id && snapshot?.nodes[slot.node_id];
+    return clusterLive && entry && onlineNow(entry) && slot.status === 'running' &&
+      item.spec.desired_state === 'running' && slot.slot < item.spec.replica_count &&
+      entry.sample?.containers.some((c) => c.id === slot.container_id && c.workload_id === item.spec.workload_id && c.state === 'running');
+  };
+  const countRunning = (item: Workload) => (item.assignments ?? []).filter((slot) => confirmed(item, slot)).length;
+  const running = workloads.reduce((count, item) => count + countRunning(item), 0);
   const desired = workloads.reduce((count, item) => count + (item.spec.desired_state === 'running' ? item.spec.replica_count : 0), 0);
 
   return <main>
@@ -124,9 +147,9 @@ function App() {
     </div>
     {error && <p className="notice" role="status">{error}</p>}
     <section className="tiles" aria-label="Cluster summary">
-      <Tile label="Raft leader" value={snapshot?.cluster_reachable ? snapshot.cluster?.leader_id ?? '—' : '—'} detail={snapshot?.cluster ? 'Term ' + snapshot.cluster.term + ' · ' + snapshot.cluster.members.length + ' members' : 'Waiting for control plane'} />
-      <Tile label="Nodes online" value={snapshot ? online + ' / ' + nodeIDs.length : '—'} detail={nodeIDs.length && online !== nodeIDs.length ? (nodeIDs.length - online) + ' unreachable' : 'Telemetry agents'} />
-      <Tile label="Replicas running" value={snapshot?.cluster ? running + ' / ' + desired : '—'} detail={workloads.length + (workloads.length === 1 ? ' workload' : ' workloads')} />
+      <Tile label="Raft leader" value={clusterLive ? snapshot?.cluster?.leader_id ?? '—' : '—'} detail={clusterLive && snapshot?.cluster ? 'Term ' + snapshot.cluster.term + ' · ' + snapshot.cluster.members.length + ' members' : 'Waiting for control plane'} />
+      <Tile label="Nodes online" value={!error && nodeIDs.length ? online + ' / ' + nodeIDs.length : '—'} detail={error ? 'Waiting for telemetry' : online !== nodeIDs.length ? (nodeIDs.length - online) + ' unreachable or stale' : 'Telemetry agents'} />
+      <Tile label="Replicas running" value={clusterLive && snapshot?.cluster ? running + ' / ' + desired : '—'} detail={workloads.length + (workloads.length === 1 ? ' workload' : ' workloads')} />
     </section>
     <section className="panel">
       <div className="section-head"><h2>Nodes</h2></div>
@@ -135,12 +158,13 @@ function App() {
         <tbody>{nodeIDs.map((id) => {
           const entry = snapshot!.nodes[id];
           const sample = entry.sample;
+          const live = onlineNow(entry);
           return <tr key={id}>
             <td><button className="text-button" onClick={() => { setWorkloadChoice(''); setNodeChoice(id); }}>{id}</button></td>
-            <td><span className={'pill ' + (entry.reachable ? 'ok' : 'bad')}>{entry.reachable ? 'Online' : 'Unreachable'}</span></td>
-            <td>{entry.reachable && sample ? sample.cpu_percent.toFixed(1) + '%' : '—'}</td>
-            <td>{entry.reachable && sample ? memory(sample.memory_bytes) : '—'}</td>
-            <td>{entry.reachable && sample ? sample.containers.filter((item) => item.state === 'running').length : '—'}</td>
+            <td><span className={'pill ' + (live ? 'ok' : 'bad')}>{live ? 'Online' : error || entry.reachable ? 'Stale' : 'Unreachable'}</span></td>
+            <td>{live && sample ? sample.cpu_percent.toFixed(1) + '%' : '—'}</td>
+            <td>{live && sample ? memory(sample.memory_bytes) : '—'}</td>
+            <td>{live && sample ? sample.containers.filter((item) => item.state === 'running').length : '—'}</td>
             <td className="muted">{sample ? showTime(sample.at) : '—'}</td>
           </tr>;
         })}</tbody>
@@ -156,8 +180,8 @@ function App() {
           return <tr key={item.spec.workload_id}>
             <td><button className="text-button" onClick={() => { setWorkloadChoice(item.spec.workload_id); setReplicaChoice(''); }}>{item.spec.workload_id}</button></td>
             <td className="muted">{item.spec.image}</td>
-            <td>{placements.filter((slot) => slot.status === 'running').length} / {item.spec.desired_state === 'running' ? item.spec.replica_count : 0}</td>
-            <td><div className="placements">{placements.map((slot) => <span className={'mini ' + (slot.status === 'running' ? '' : 'muted')} title={'Replica ' + (slot.slot + 1) + ': ' + slot.status} key={slot.slot}>
+            <td>{clusterLive ? countRunning(item) + ' / ' + (item.spec.desired_state === 'running' ? item.spec.replica_count : 0) : '—'}</td>
+            <td><div className="placements">{placements.map((slot) => <span className={'mini ' + (confirmed(item, slot) ? '' : 'muted')} title={'Replica ' + (slot.slot + 1) + ': ' + (slot.status === 'running' && !confirmed(item, slot) ? 'unconfirmed' : slot.status)} key={slot.slot}>
               {slot.node_id || 'Pending'}
             </span>)}</div></td>
           </tr>;
@@ -209,7 +233,7 @@ function Incidents() {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const response = await fetch('/v1/incidents', { signal: controller.signal, cache: 'no-store' });
+        const response = await request('incidents', controller.signal);
         if (response.status === 404) return;
         if (!response.ok) throw new Error('Incident query failed');
         setItems((await response.json() as { items: Incident[] }).items);
@@ -263,7 +287,7 @@ function Chart({ title, points, format, total, minutes }: { title: string; point
     previousAt = at;
   }
   return <article className="chart">
-    <div className="chart-head"><h3>{title}</h3><strong>{recent ? format(recent.value) : '—'}</strong></div>
+    <div className="chart-head"><h3>{title}</h3><strong>{recent && fresh(recent.timestamp) ? format(recent.value) : '—'}</strong></div>
     <div className="plot">
       <svg viewBox={`0 -4 ${width} ${height + 8}`} preserveAspectRatio="none" role="img" aria-label={title + ' over time'}>
         {[0, 0.25, 0.5, 0.75, 1].map((line) => <line key={line} x1="0" x2={width} y1={height * line} y2={height * line} />)}

@@ -104,13 +104,15 @@ class Journal:
             )
             return incident
 
-    def reserve_call(self, incident, now, daily_limit, cooldown):
+    def reserve_call(self, incident, now, daily_limit, cooldown, *, total_limit=None):
         """Count attempts before I/O, including requests with an unknown outcome."""
         day = int(now // 86400) * 86400
         fingerprint = incident["signal"]["fingerprint"]
         with self.transaction() as db:
             if db.execute("SELECT 1 FROM paid_call WHERE incident_id=?", (incident["incident_id"],)).fetchone():
                 return "A model call was already reserved for this incident"
+            if total_limit is not None and db.execute("SELECT count(*) FROM paid_call").fetchone()[0] >= total_limit:
+                return "Total model call budget reached for this journal"
             if db.execute("SELECT count(*) FROM paid_call WHERE requested >= ?", (day,)).fetchone()[0] >= daily_limit:
                 return "Daily model call budget reached"
             if cooldown and db.execute(

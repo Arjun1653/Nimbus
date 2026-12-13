@@ -73,9 +73,11 @@ func (n *btreeNode) splitChild(i int) {
 	child := n.children[i]
 	right := &btreeNode{leaf: child.leaf, items: append([]item(nil), child.items[t:]...)}
 	middle := child.items[t-1]
+	clear(child.items[t-1:])
 	child.items = child.items[:t-1]
 	if !child.leaf {
 		right.children = append([]*btreeNode(nil), child.children[t:]...)
+		clear(child.children[t:])
 		child.children = child.children[:t]
 	}
 	n.items = append(n.items, item{})
@@ -116,7 +118,9 @@ func (n *btreeNode) rangeItems(start, end []byte, result *[]item) {
 		}
 		if (len(start) == 0 || bytes.Compare(v.key, start) >= 0) &&
 			(len(end) == 0 || bytes.Compare(v.key, end) < 0) && !v.tombstone {
-			*result = append(*result, cloneItem(v))
+			// The store replaces entire items and clones bytes on iterator access.
+			// A shallow snapshot keeps the old immutable buffers alive.
+			*result = append(*result, v)
 		}
 		if len(end) > 0 && bytes.Compare(v.key, end) >= 0 {
 			return
@@ -125,10 +129,6 @@ func (n *btreeNode) rangeItems(start, end []byte, result *[]item) {
 	if !n.leaf {
 		n.children[len(n.items)].rangeItems(start, end, result)
 	}
-}
-
-func cloneItem(v item) item {
-	return item{key: bytes.Clone(v.key), value: bytes.Clone(v.value), tombstone: v.tombstone}
 }
 
 // sortSearch is the small local equivalent of sort.Search, kept here so the

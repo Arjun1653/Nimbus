@@ -29,6 +29,7 @@ type Controller struct {
 	opts          Options
 	now           func() time.Time
 	failedSince   map[string]time.Time
+	observedTerm  uint64
 	gate          chan struct{}
 	reconcileGate chan struct{}
 }
@@ -100,6 +101,7 @@ func (c *Controller) SubmitWorkload(ctx context.Context, spec WorkloadSpec) erro
 	}
 	defer c.release()
 
+	term := c.store.ClusterStatus().Term
 	status, err := c.load(ctx, spec.ID)
 	if err != nil && !errors.Is(err, ErrWorkloadNotFound) {
 		return err
@@ -108,10 +110,29 @@ func (c *Controller) SubmitWorkload(ctx context.Context, spec WorkloadSpec) erro
 		return nil
 	}
 	status.setSpec(spec)
-	return c.save(ctx, status)
+	return c.save(ctx, term, status)
 }
 
 func (w *workloadRecord) setSpec(spec WorkloadSpec) {
+	// A pending movement or restart belongs to the original slot. Do not
+	// carry it across a stop or a scale-down followed by a scale-up.
+	count := spec.ReplicaCount
+	if spec.DesiredState == Stopped {
+		count = 0
+	}
+	w.Assignments = slices.DeleteFunc(w.Assignments, func(slot Assignment) bool {
+		return slot.Slot >= count
+	})
+	for slot := range w.MoveFrom {
+		if slot >= count {
+			delete(w.MoveFrom, slot)
+		}
+	}
+	for slot := range w.RestartVersions {
+		if slot >= count {
+			delete(w.RestartVersions, slot)
+		}
+	}
 	if spec.Image != w.Spec.Image || spec.ResourceHints != w.Spec.ResourceHints || spec.DesiredState != w.Spec.DesiredState {
 		for i := range w.Assignments {
 			w.Assignments[i].ContainerID = ""
@@ -149,16 +170,21 @@ func decodeStatus(key, value []byte) (workloadRecord, error) {
 	if !bytes.Equal(key, []byte(workloadPrefix+status.Spec.ID)) {
 		return status, fmt.Errorf("workload ID does not match storage key %q", key)
 	}
-	if err := status.Spec.validate(); err != nil {
+	if err := status.Spec.validateStored(); err != nil {
 		return status, fmt.Errorf("invalid stored workload %q: %w", key, err)
 	}
 	return status, nil
 }
 
-func (c *Controller) save(ctx context.Context, status workloadRecord) error {
+func (c *Controller) save(ctx context.Context, term uint64, status workloadRecord) error {
 	value, err := json.Marshal(status)
 	if err != nil {
 		return err
+	}
+	// Discard read-modify-write results if a different leader had a chance
+	// to update the record while this controller was preparing the change.
+	if !c.leadsTerm(term) {
+		return consensus.ErrNotLeader
 	}
 	_, err = c.store.Propose(ctx, consensus.Command{Key: []byte(workloadPrefix + status.Spec.ID), Value: value})
 	return err
@@ -238,6 +264,10 @@ func (c *Controller) commitPlacements(ctx context.Context) (committedPlan, error
 	if err != nil {
 		return committedPlan{}, err
 	}
+	if c.observedTerm != cluster.Term {
+		clear(c.failedSince)
+		c.observedTerm = cluster.Term
+	}
 	nodes := c.observe(ctx)
 	if err := ctx.Err(); err != nil {
 		return committedPlan{}, err
@@ -251,10 +281,7 @@ func (c *Controller) commitPlacements(ctx context.Context) (committedPlan, error
 		if !workload.observeAssignments(assignments[i]) {
 			continue
 		}
-		if !c.leadsTerm(cluster.Term) {
-			return committedPlan{}, consensus.ErrNotLeader
-		}
-		if err := c.save(ctx, workload); err != nil {
+		if err := c.save(ctx, cluster.Term, workload); err != nil {
 			return committedPlan{}, fmt.Errorf("save placement for %s: %w", workload.Spec.ID, err)
 		}
 	}

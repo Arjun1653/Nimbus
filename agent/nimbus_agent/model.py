@@ -6,6 +6,7 @@ import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 
 MAX_OUTPUT_TOKENS = 320
 MAX_EVIDENCE_BYTES = 5000
@@ -119,5 +120,5 @@ class ClaudeModel:
         except urllib.error.HTTPError as error:
             error.close()
             raise ModelError(f"Claude returned HTTP {error.code}") from None
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
             raise ModelError("Claude request failed or returned an incomplete diagnosis") from None

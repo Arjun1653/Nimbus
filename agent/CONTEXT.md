@@ -120,7 +120,9 @@ automatically repeated after a timeout.
 - One paid attempt is reserved per incident in SQLite. A cooldown suppresses
   repeated signals and a UTC daily cap limits attempts across restarts. Calls
   count against the cap even if there is no response. There are no automatic
-  retries. A cap of zero uses local summaries.
+  retries. A cap of zero uses local summaries. The optional `total_call_limit`
+  also caps attempts across all days in the same journal. The demo sets it to
+  one and uses a new temporary journal for each invocation.
 - The default model is Claude Haiku 5.5 at low effort. Each call uses one
   bounded packet of up to 5,000 bytes of serialized evidence, with at most
   five points per series and up to 320 output tokens. Only counts and error
@@ -137,3 +139,9 @@ automatically repeated after a timeout.
   displayed the resolved incident, the journal survived a monitor restart,
   and Docker confirmed the test containers were removed. Seven Python tests
   passed, including concurrent budget reservations and unknown action outcomes.
+- 2026-12-13 — Fourteen tests pass after the project review. The monitor skips
+  cached or stale polls, confirms failures on the same container and verifies
+  running containers against node samples before reporting recovery. It rechecks
+  freshness after slow evidence and approval reads. The demo restricts the
+  API key to the live monitor process. The mock demo verified recovery and
+  journal persistence again. No paid API call was made.

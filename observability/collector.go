@@ -27,6 +27,7 @@ type Event struct {
 }
 
 type Snapshot struct {
+	ObservedAt       time.Time                     `json:"observed_at,omitzero"`
 	Cluster          *orchestrator.ClusterOverview `json:"cluster,omitempty"`
 	ClusterReachable bool                          `json:"cluster_reachable"`
 	Nodes            map[string]NodeView           `json:"nodes"`
@@ -98,9 +99,12 @@ func (c *Collector) collect(ctx context.Context) {
 			call, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			sample, err := source.Sample(call)
-			if err != nil {
+			if err != nil || !validTimestamp(sample.At) {
 				results <- sampledNode{id: id}
 				return
+			}
+			if sample.Containers == nil {
+				sample.Containers = []orchestrator.ContainerTelemetry{}
 			}
 			results <- sampledNode{id: id, sample: &sample}
 		}()
@@ -115,11 +119,11 @@ func (c *Collector) collect(ctx context.Context) {
 	next.Nodes = make(map[string]NodeView, len(c.sources))
 	events := make([]Event, 0)
 	at := time.Now().UTC()
+	next.ObservedAt = at
 	if clusterErr == nil {
 		events = append(events, clusterEvents(previous.Cluster, cluster, at)...)
 		next.Cluster = &cluster
 	}
-	seen := make(map[string]bool)
 	for node := range results {
 		prior, known := previous.Nodes[node.id]
 		if node.sample == nil {
@@ -133,31 +137,20 @@ func (c *Collector) collect(ctx context.Context) {
 			events = append(events, Event{at, node.id + " telemetry recovered"})
 		}
 		view := NodeView{Reachable: true, Sample: node.sample}
+		if !prior.Reachable {
+			prior.Sample = nil
+		}
 		if err := c.recordSample(node.id, node.sample, prior.Sample); err != nil {
 			slog.Warn("record node metrics", "node", node.id, "error", err)
 		}
-		for _, container := range node.sample.Containers {
-			seen[container.ID] = true
-			logCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := c.recordLogs(logCtx, node.id, container.ID, node.sample.At)
-			cancel()
-			if err != nil {
-				view.LogError = "Some container logs could not be collected"
-				slog.Warn("collect container logs", "container", container.ID, "error", err)
-			}
-		}
 		next.Nodes[node.id] = view
-	}
-	for id, until := range c.logUntil {
-		if !seen[id] && at.Sub(until) > 10*time.Minute {
-			delete(c.logUntil, id)
-		}
 	}
 	if clusterErr == nil {
 		if err := c.recordWorkloads(cluster.Workloads, next.Nodes, previous.Nodes, at); err != nil {
 			slog.Warn("record workload metrics", "error", err)
 		}
 	}
+	c.collectLogs(ctx, next.Nodes, at)
 	next.Events = append(next.Events, events...)
 	if len(next.Events) > 50 {
 		next.Events = slices.Clone(next.Events[len(next.Events)-50:])
@@ -216,7 +209,7 @@ func (c *Collector) recordWorkloads(workloads []orchestrator.WorkloadStatus, cur
 				resources[container.ID] = container.Resources
 			}
 		}
-		if earlier := previous[id].Sample; earlier != nil {
+		if earlier := previous[id].Sample; previous[id].Reachable && earlier != nil {
 			for _, container := range earlier.Containers {
 				prior[container.ID] = container.Resources
 			}
@@ -246,32 +239,91 @@ func (c *Collector) recordWorkloads(workloads []orchestrator.WorkloadStatus, cur
 	return errors.Join(errs...)
 }
 
-func (c *Collector) recordLogs(ctx context.Context, node, container string, until time.Time) error {
-	since, found := c.logUntil[container]
-	if !found {
+// Bound the whole log pass. A slow log stream must not stall health updates
+// for two seconds per container. Workers only write their own job results.
+func (c *Collector) collectLogs(ctx context.Context, nodes map[string]NodeView, at time.Time) {
+	type job struct {
+		node, id     string
+		since, until time.Time
+		complete     bool
+		err          error
+	}
+	var jobs []job
+	for node, view := range nodes {
+		if !view.Reachable || view.Sample == nil {
+			continue
+		}
+		for _, entry := range view.Sample.Containers {
+			jobs = append(jobs, job{node: node, id: entry.ID, since: c.logUntil[entry.ID], until: view.Sample.At})
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	queue := make(chan *job, len(jobs))
+	for i := range jobs {
+		queue <- &jobs[i]
+	}
+	close(queue)
+	var wg sync.WaitGroup
+	for range min(8, len(jobs)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range queue {
+				j.complete, j.err = c.recordLogs(ctx, j.node, j.id, j.since, j.until)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, j := range jobs {
+		if j.complete {
+			c.logUntil[j.id] = j.until
+		}
+		if j.err != nil {
+			view := nodes[j.node]
+			view.LogError = "Some container logs could not be collected"
+			nodes[j.node] = view
+			slog.Warn("collect container logs", "container", j.id, "error", j.err)
+		}
+	}
+	for id, until := range c.logUntil {
+		if at.Sub(until) > 10*time.Minute {
+			delete(c.logUntil, id)
+		}
+	}
+}
+
+func (c *Collector) recordLogs(ctx context.Context, node, container string, since, until time.Time) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if since.IsZero() {
 		since = until.Add(-5 * time.Minute)
 	}
 	if !since.Before(until) {
-		return nil
+		return false, nil
 	}
-	const pageSize = 500
+	pageSize := 500
 	logs, err := c.sources[node].Logs(ctx, container, since, until, pageSize)
+	for errors.Is(err, orchestrator.ErrLogWindowTooLarge) && pageSize > 1 && ctx.Err() == nil {
+		pageSize /= 2
+		logs, err = c.sources[node].Logs(ctx, container, since, until, pageSize)
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, log := range logs {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		if err := c.store.RecordLog(LogEntry{NodeID: node, ContainerID: container, Timestamp: log.Timestamp, Stream: log.Stream, Line: log.Line}); err != nil {
-			return err
+			return false, err
 		}
 	}
-	c.logUntil[container] = until
-	if len(logs) >= pageSize {
-		return errors.New("log poll reached its line limit; earlier entries may be missing")
+	if pageSize < 500 || len(logs) >= pageSize {
+		return true, errors.New("log poll reached its size or line limit; earlier entries may be missing")
 	}
-	return nil
+	return true, nil
 }
 
 func clusterEvents(before *orchestrator.ClusterOverview, after orchestrator.ClusterOverview, at time.Time) []Event {

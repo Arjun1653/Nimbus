@@ -158,3 +158,57 @@ func openTestReplica(t *testing.T, ctx context.Context) *consensus.Replica {
 	}
 	return replica
 }
+
+func TestScaleDownDropsObsoleteCommands(t *testing.T) {
+	w := workloadRecord{
+		WorkloadStatus: WorkloadStatus{
+			Spec: WorkloadSpec{ID: "api", Image: "example/api:1", DesiredState: Running, ReplicaCount: 2},
+			Assignments: []Assignment{
+				{ReplicaID: ReplicaID{"api", 0}, NodeID: "a", ContainerID: "one", Status: Ready},
+				{ReplicaID: ReplicaID{"api", 1}, NodeID: "b", ContainerID: "two", Status: Ready},
+			},
+		},
+		MoveFrom:        map[int]string{0: "a", 1: "b"},
+		RestartVersions: map[int]uint64{0: 2, 1: 3},
+	}
+	spec := w.Spec
+	spec.ReplicaCount = 1
+	w.setSpec(spec)
+	if len(w.Assignments) != 1 || w.Assignments[0].ContainerID != "one" || w.MoveFrom[1] != "" || w.RestartVersions[1] != 0 || w.RestartVersions[0] != 2 {
+		t.Fatalf("scaled down: %+v", w)
+	}
+	spec.DesiredState = Stopped
+	w.setSpec(spec)
+	if len(w.Assignments)+len(w.MoveFrom)+len(w.RestartVersions) != 0 {
+		t.Fatalf("stopped workload retained old slots: %+v", w)
+	}
+}
+
+type changingTerm struct {
+	consensus.ReplicatedStore
+	term uint64
+}
+
+func (s *changingTerm) ClusterStatus() consensus.ClusterStatus {
+	return consensus.ClusterStatus{Term: s.term, Role: consensus.Leader}
+}
+
+func (s *changingTerm) Get(context.Context, []byte) ([]byte, bool, error) {
+	s.term += 2
+	return nil, false, nil
+}
+
+func TestSubmissionChecksLeadershipAcrossRead(t *testing.T) {
+	c, err := NewController(&changingTerm{term: 1}, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := WorkloadSpec{ID: "api", Image: "bad//image", ReplicaCount: 1}
+	if err := c.SubmitWorkload(context.Background(), spec); !errors.Is(err, ErrInvalidSpec) {
+		t.Fatalf("invalid image: %v", err)
+	}
+	spec.Image = "nginx:alpine"
+	if err := c.SubmitWorkload(context.Background(), spec); !errors.Is(err, consensus.ErrNotLeader) {
+		t.Fatalf("controller used a stale read: %v", err)
+	}
+}

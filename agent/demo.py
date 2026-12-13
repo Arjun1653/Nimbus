@@ -34,7 +34,7 @@ def ports(count):
         return [f"127.0.0.1:{sock.getsockname()[1]}" for sock in sockets]
 
 
-def certificates(openssl, root):
+def certificates(openssl, root, env):
     def certificate_path(name):
         return str(root / (name + ".pem"))
 
@@ -42,7 +42,7 @@ def certificates(openssl, root):
         return str(root / (name + ".key"))
 
     def openssl_run(*args):
-        run([openssl, *args], cwd=root)
+        run([openssl, *args], cwd=root, env=env)
 
     ca, ca_key = certificate_path("root"), key_path("root")
     openssl_run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -165,6 +165,7 @@ class Demo:
             "readers": ["dashboard"], "journal": str(self.path / "incidents.sqlite3"),
             "dashboard_dir": str(ROOT / "dashboard" / "dist"), "poll_seconds": 1, "confirm_seconds": 2,
             "settle_seconds": 12, "enabled_signals": ["node_unreachable"], "daily_call_limit": 1,
+            "total_call_limit": 1,
         })
         agent_env = self.env | ({"ANTHROPIC_API_KEY": live_key} if live_key else {})
         agent_command = [sys.executable, "-m", "nimbus_agent", "--config", agent_cfg, "--provider", args.provider]
@@ -259,8 +260,11 @@ def main():
     if not args.openssl:
         cli.error("OpenSSL is needed to generate temporary demo certificates. Set --openssl.")
     env = os.environ.copy()
-    key = env.pop("ANTHROPIC_API_KEY", "") if args.provider == "claude" else ""
-    env.pop("ANTHROPIC_API_KEY", None)
+    # OpenSSL also inherits the parent environment. Only pass the key to the
+    # live monitor, never to certificate generation, Docker, builds or Chrome.
+    key = env.pop("ANTHROPIC_API_KEY", "")
+    if args.provider != "claude":
+        key = ""
     if args.provider == "claude" and not key.strip():
         cli.error("Set ANTHROPIC_API_KEY in the current shell for the live demo.")
     if not env.get("DOCKER_HOST"):
@@ -269,7 +273,7 @@ def main():
         path = Path(tmp)
         demo = Demo(path, env)
         try:
-            demo.execute(args, certificates(args.openssl, path), key)
+            demo.execute(args, certificates(args.openssl, path, env), key)
         except Exception as error:
             if isinstance(error, subprocess.CalledProcessError):
                 print((error.stderr or "")[-2500:], file=sys.stderr)

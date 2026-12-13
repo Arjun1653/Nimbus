@@ -33,8 +33,13 @@ func (c *Controller) plan(workloads []workloadRecord, nodes map[string]nodeObser
 	}
 
 	for i, workload := range workloads {
+		valid := workload.Spec.validate() == nil
 		for j := range assignments[i] {
 			slot := &assignments[i][j]
+			if !valid {
+				slot.Status = Failed
+				continue
+			}
 			if slot.NodeID == "" {
 				slot.NodeID = c.leastLoaded(nodes, load, workload.MoveFrom[slot.Slot])
 				if slot.NodeID == "" {

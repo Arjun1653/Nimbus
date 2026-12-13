@@ -19,14 +19,30 @@ def workloads(snapshot):
     }
 
 
-def recent(sample, now, age):
-    if not sample or not sample.get("at"):
+def fresh_timestamp(at, now, age):
+    if not at:
         return False
     try:
-        elapsed = now - datetime.fromisoformat(sample["at"]).timestamp()
+        observed = datetime.fromisoformat(at)
+        if observed.tzinfo is None:
+            return False
+        elapsed = now - observed.timestamp()
         return -5 <= elapsed <= age
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError, OSError):
         return False
+
+
+def recent(sample, now, age):
+    return fresh_timestamp((sample or {}).get("at"), now, age)
+
+
+def observation_time(snapshot):
+    # Older collectors lack the cycle timestamp. A live node's sample can
+    # still prove that a different poll ran. Cached failed samples cannot.
+    if "observed_at" in snapshot:
+        return snapshot["observed_at"]
+    return max(((node.get("sample") or {}).get("at", "")
+                for node in snapshot.get("nodes", {}).values() if node.get("reachable")), default="")
 
 
 def signals(snapshot, previous, now, age):
@@ -49,7 +65,8 @@ def signals(snapshot, previous, now, age):
                     affected.append(name)
             unhealthy[key] = {
                 "fingerprint": key, "kind": "node_unreachable", "node": node,
-                "symptom": f"Telemetry from {node} stopped", "workloads": sorted(affected or active)[:12],
+                "symptom": f"Telemetry from {node} stopped", "workloads": sorted(affected or active),
+                "sample_at": observation_time(snapshot),
                 "previous_leader": (previous.get("cluster") or {}).get("leader_id", ""),
             }
             continue
@@ -65,14 +82,17 @@ def signals(snapshot, previous, now, age):
                 "fingerprint": key, "kind": "resource_pressure", "node": node, "sample_at": sample["at"],
                 "symptom": f"{node} repeatedly reported at least 90% CPU or memory utilization",
             }
-        for entry in sample.get("containers", []):
+        if not snapshot.get("cluster_reachable"):
+            continue
+        for entry in sample.get("containers") or []:
             workload = entry.get("workload_id")
             container = entry.get("id")
             item = active.get(workload)
             if entry.get("state") not in FAILURE_STATES or not item or not container:
                 continue
             for slot in item.get("assignments") or []:
-                if slot.get("node_id") != node or slot.get("container_id") != container:
+                if (slot.get("node_id") != node or slot.get("container_id") != container
+                        or not 0 <= slot["slot"] < item["spec"]["replica_count"]):
                     continue
                 key = f"container_failure/{workload}/{slot['slot']}"
                 unhealthy[key] = {
@@ -93,31 +113,44 @@ def restored(snapshot, names, now, age):
         if item is None:
             # A workload that was removed or stopped has no desired replicas.
             continue
-        running = sum(
-            slot.get("status") == "running" and
-            (node := snapshot["nodes"].get(slot.get("node_id"), {})).get("reachable", False) and
-            recent(node.get("sample"), now, age)
-            for slot in item.get("assignments") or []
-        )
-        if running < item["spec"]["replica_count"]:
+        running = set()
+        for slot in item.get("assignments") or []:
+            node = snapshot["nodes"].get(slot.get("node_id"), {})
+            sample = node.get("sample")
+            if (slot.get("status") != "running" or not slot.get("container_id")
+                    or not node.get("reachable") or not recent(sample, now, age)):
+                continue
+            if any(entry.get("id") == slot["container_id"] and entry.get("workload_id") == name
+                   and entry.get("state") == "running" for entry in sample.get("containers") or []):
+                running.add(slot["slot"])
+        if running != set(range(item["spec"]["replica_count"])):
             return False
     return True
 
 
 class Supervisor:
     def __init__(self, observations, control, model, journal, *,
-                 confirm=6, settle=15, daily_limit=8, cooldown=900,
+                 confirm=6, settle=15, daily_limit=8, cooldown=900, total_limit=None,
                  autonomous_restart=False, sample_age=30, enabled_signals=SIGNAL_KINDS):
         self.observations, self.control, self.model, self.journal = observations, control, model, journal
         self.confirm, self.settle, self.daily_limit, self.cooldown = confirm, settle, daily_limit, cooldown
+        self.total_limit = total_limit
         self.autonomous_restart, self.sample_age = autonomous_restart, sample_age
         self.enabled_signals = frozenset(enabled_signals)
         self.previous = {}
         self.pending = {}
 
     def tick(self, now=None):
-        now = time.time() if now is None else now
         snapshot = self.observations.snapshot()
+        now = time.time() if now is None else now
+        observed_at = observation_time(snapshot)
+        if not fresh_timestamp(observed_at, now, self.sample_age):
+            self.pending.clear()
+            return
+        if observed_at == observation_time(self.previous):
+            return
+        if not fresh_timestamp(observation_time(self.previous), now, self.sample_age):
+            self.pending.clear()
         found = {
             key: signal for key, signal in signals(snapshot, self.previous, now, self.sample_age).items()
             if signal["kind"] in self.enabled_signals
@@ -132,13 +165,17 @@ class Supervisor:
                 self.pending.pop(key, None)
                 continue
             since, count, last, first = self.pending.get(key, (now, 0, None, signal))
-            sample_id = signal.get("sample_at", now)
-            count += sample_id != last
+            if signal.get("container") != first.get("container"):
+                since, count, last, first = now, 0, None, signal
+            sample_id = signal["sample_at"]
+            if sample_id == last:
+                continue
+            count += 1
             self.pending[key] = (since, count, sample_id, first)
             minimum = 2 if signal["kind"] == "node_unreachable" else 3
             if count >= minimum and now - since >= self.confirm:
                 if signal["kind"] == "node_unreachable":
-                    signal["workloads"] = sorted(set(first["workloads"] + signal["workloads"]))[:12]
+                    signal["workloads"] = sorted(set(first["workloads"] + signal["workloads"]))
                     signal["previous_leader"] = first["previous_leader"]
                 signal["first_seen"] = since
                 incident = self.journal.open(signal, now)
@@ -153,6 +190,8 @@ class Supervisor:
         signal = incident["signal"]
         condition = found.get(signal["fingerprint"])
         kind = signal["kind"]
+        if kind not in self.enabled_signals:
+            return
         node = snapshot.get("nodes", {}).get(signal["node"], {})
         names = signal.get("workloads", [signal.get("workload")])
         repaired = restored(snapshot, names, now, self.sample_age)
@@ -175,6 +214,15 @@ class Supervisor:
                 self.journal.patch(incident["incident_id"], {"active": False},
                                    f"Telemetry from {signal['node']} resumed")
             return
+        if kind == "container_failure" and condition and condition["container"] != signal["container"]:
+            message = "The original container was replaced. Checking the replacement separately."
+            self.journal.patch(incident["incident_id"], {"phase": "superseded", "active": False,
+                               "outcome": message}, message, expected=incident["phase"])
+            return
+        if incident["phase"] == "action_started" and now - incident["action_started_at"] > 30:
+            message = "The agent has no recorded response for the action. Check the workload before trying again."
+            self.journal.patch(incident["incident_id"], {"phase": "action_uncertain", "outcome": message},
+                               message, expected="action_started")
         if condition is None:
             healthy = node.get("reachable") and recent(node.get("sample"), now, self.sample_age)
             if (kind == "resource_pressure" and healthy) or (kind == "container_failure" and repaired):
@@ -185,10 +233,6 @@ class Supervisor:
             incident = self.diagnose(incident, snapshot, now, False)
             if self.autonomous_restart and incident.get("proposal") == "restart":
                 self.approve(incident["incident_id"], automated=True)
-        elif incident["phase"] == "action_started" and now - incident["action_started_at"] > 30:
-            message = "The agent has no recorded response for the action. Check the workload before trying again."
-            self.journal.patch(incident["incident_id"], {"phase": "action_uncertain", "outcome": message},
-                               message, expected="action_started")
 
     def evidence(self, signal, snapshot, now, repaired):
         evidence = {
@@ -228,7 +272,14 @@ class Supervisor:
             self.journal.patch(id, {"phase": "diagnosing"}, "Prepared bounded diagnostic evidence", expected="detected")
         note = None
         if self.model.paid:
-            note = self.journal.reserve_call(incident, now, self.daily_limit, self.cooldown)
+            # Other incidents and evidence lookups may have taken seconds.
+            # Check freshness and charge the budget at reservation time.
+            requested = max(now, time.time())
+            if not fresh_timestamp(observation_time(snapshot), requested, self.sample_age):
+                note = "Telemetry expired before the model request"
+            else:
+                note = self.journal.reserve_call(incident, requested, self.daily_limit, self.cooldown,
+                                                 total_limit=self.total_limit)
         provider = self.model.name
         if note:
             diagnosis = MockModel().diagnose(evidence, ("none",))
@@ -258,13 +309,16 @@ class Supervisor:
         if not incident or incident["phase"] != "proposed" or not incident["active"]:
             return False
         signal, action = incident["signal"], incident.get("proposal")
-        if signal["kind"] != "container_failure" or action not in CRASH_ACTIONS[1:] or (automated and action != "restart"):
+        if (signal["kind"] != "container_failure" or signal["kind"] not in self.enabled_signals
+                or action not in CRASH_ACTIONS[1:] or (automated and (not self.autonomous_restart or action != "restart"))):
             return False
         now = time.time()
         if now - signal["first_seen"] > 900:
             return False
         try:
             snapshot = self.observations.snapshot()
+            if not fresh_timestamp(observation_time(snapshot), now, self.sample_age):
+                return False
             current = signals(snapshot, {}, now, self.sample_age).get(signal["fingerprint"])
             if not snapshot.get("cluster_reachable") or not current or current["container"] != signal["container"]:
                 return False
@@ -272,7 +326,11 @@ class Supervisor:
             member, status = self.control.status(signal["workload"], leader)
         except ApiError:
             return False
-        if status["spec"]["desired_state"] != "running" or status["spec"]["image"] != signal["image"] or not any(
+        spec = status["spec"]
+        if (spec["desired_state"] != "running" or spec["image"] != signal["image"]
+                or spec["workload_id"] != signal["workload"] or not 0 <= signal["slot"] < spec["replica_count"]):
+            return False
+        if not any(
             slot.get("slot") == signal["slot"] and slot.get("container_id") == signal["container"] and
             slot.get("node_id") == signal["node"]
             for slot in status.get("assignments") or []
@@ -280,6 +338,11 @@ class Supervisor:
             return False
         # Claim durably before POST. Concurrent approvals, timeouts and process
         # crashes cannot cause an automatic repeat of a possibly committed action.
+        now = time.time()
+        if (now - signal["first_seen"] > 900
+                or not fresh_timestamp(observation_time(snapshot), now, self.sample_age)
+                or not fresh_timestamp(current["sample_at"], now, self.sample_age)):
+            return False
         if not self.journal.claim_action(incident_id, action, automated, now):
             return False
         try:

@@ -57,6 +57,7 @@ def main(argv=None):
         supervisor = Supervisor(
             observations, controller, model, journal, confirm=confirm, settle=settle,
             daily_limit=bounded(cfg, "daily_call_limit", 8, 0, 100),
+            total_limit=bounded(cfg, "total_call_limit", 0, 0, 1_000_000) if "total_call_limit" in cfg else None,
             cooldown=bounded(cfg, "cooldown_seconds", 900, 0, 86400),
             autonomous_restart=cfg.get("autonomous_restart", False),
             sample_age=bounded(cfg, "max_sample_age_seconds", 30, 2, 3600),

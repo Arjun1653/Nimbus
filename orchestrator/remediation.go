@@ -14,6 +14,7 @@ func (c *Controller) Restart(ctx context.Context, containerID string) error {
 		return err
 	}
 	defer c.release()
+	term := c.store.ClusterStatus().Term
 	workloads, err := c.workloads(ctx)
 	if err != nil {
 		return err
@@ -34,7 +35,7 @@ func (c *Controller) Restart(ctx context.Context, containerID string) error {
 			}
 			w.RestartVersions[slot.Slot]++
 			w.Assignments[i].ContainerID, w.Assignments[i].Status = "", Pending
-			return c.save(ctx, w)
+			return c.save(ctx, term, w)
 		}
 	}
 	return ErrContainerNotFound
@@ -83,6 +84,7 @@ func (c *Controller) updateWorkload(ctx context.Context, id string, change func(
 		return err
 	}
 	defer c.release()
+	term := c.store.ClusterStatus().Term
 	w, err := c.load(ctx, id)
 	if err != nil {
 		return err
@@ -90,5 +92,5 @@ func (c *Controller) updateWorkload(ctx context.Context, id string, change func(
 	if err := change(&w); err != nil {
 		return err
 	}
-	return c.save(ctx, w)
+	return c.save(ctx, term, w)
 }

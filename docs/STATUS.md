@@ -1,6 +1,7 @@
 # Status
 
-Last updated: 2026-12-13 — Phase 5 mock demo passed. Live Claude run awaits credentials.
+Last updated 2026-12-13. The cross-layer debugging pass and mock demo are complete.
+Live Claude verification remains pending.
 
 ## Milestone tracker
 
@@ -21,7 +22,33 @@ providers, safe remediation through L3, and a persistent incident log exposed
 in the dashboard. Claude is gated behind explicit live mode and a persistent
 call budget. See `agent/CONTEXT.md` for setup and live verification.
 
-The Phase 5 mock Docker/Chrome demo killed node-c's controller and agent.
+## Project review on 2026-12-13
+
+- Fixed WAL recovery after a complete header with no payload and excluded a
+  second writer. Verified three forced exits and reopens on the same WAL.
+- Verified that Raft point and range reads require a fresh quorum without
+  appending entries. Repeated process failovers preserved acknowledged writes.
+  Isolated leaders rejected reads and writes.
+- Fixed obsolete placements and pending actions after scaling down or stopping.
+  Reran Docker rescheduling, agent cleanup, API role and remediation checks.
+- With Arjun's approval, the overview gained an optional `observed_at` field.
+  The dashboard and incident monitor use it to detect stale observations.
+  Service recovery also requires fresh evidence of the assigned containers.
+  The Go method signatures are unchanged.
+- The latest mock run killed node-a's controller and agent. Node-b became
+  leader, all three replicas were confirmed running and the incident survived
+  a monitor restart. Chrome also checked the timeline and mobile viewport.
+  All 14 agent tests passed. A per-journal limit keeps each live demo to one
+  attempted diagnosis even across a UTC day boundary.
+- The Linux race detector passed for the Go modules. The live failure demos
+  ran on one Docker Desktop host. Separate-host network partitions, extended
+  ingestion, and the paid Claude endpoint remain unverified. The Raft log and
+  telemetry WAL still have no compaction. Infrastructure and CI/CD directories
+  contain planning notes only.
+
+## Prior verification
+
+The first Phase 5 mock Docker/Chrome demo killed node-c's controller and agent.
 Node-a became leader, all three replicas recovered on reachable nodes, and
 Chrome displayed the durable incident saying no agent action was needed.
 Restarting the monitor preserved the incident. No Claude credits were used.

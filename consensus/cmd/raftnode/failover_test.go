@@ -142,6 +142,18 @@ func TestProcessFailover(t *testing.T) {
 	stop(first.Id)
 	second := findLeader(first.Term + 1)
 	get(second.Id, "before", "survived")
+	steady, err := nodeStatus(clients[second.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	get(second.Id, "before", "survived")
+	afterRead, err := nodeStatus(clients[second.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRead.AppliedIndex != steady.AppliedIndex {
+		t.Errorf("read appended to the log: %d -> %d", steady.AppliedIndex, afterRead.AppliedIndex)
+	}
 	index = put(second.Id, "after", "accepted")
 	t.Logf("leader %s (term %d) kept the first value and committed index %d", second.Id, second.Term, index)
 
@@ -173,8 +185,17 @@ func TestProcessFailover(t *testing.T) {
 		}
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+	readResult := make(chan error, 1)
+	go func(ctx context.Context) {
+		_, err := clients[second.Id].Get(ctx, &raftpb.GetRequest{Key: []byte("before")})
+		readResult <- err
+	}(ctx)
 	_, err = clients[second.Id].Propose(ctx, &raftpb.CommandRequest{Key: []byte("isolated"), Value: []byte("uncommitted")})
+	readErr := <-readResult
 	cancel()
+	if status.Code(readErr) != codes.Unavailable {
+		t.Fatalf("isolated leader served a read or returned the wrong error: %v", readErr)
+	}
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("isolated node acknowledged a write or returned the wrong error: %v", err)
 	}

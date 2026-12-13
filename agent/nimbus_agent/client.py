@@ -6,6 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from http.client import HTTPException
 
 from .model import NoRedirect
 
@@ -45,11 +46,14 @@ class Client:
                     return None
                 if len(data) > 8 << 20:
                     raise ApiError("Nimbus response exceeded the client limit")
-                return json.loads(data)
+                payload = json.loads(data)
+                if not isinstance(payload, dict):
+                    raise ApiError("Nimbus returned an invalid JSON object")
+                return payload
         except urllib.error.HTTPError as error:
             error.close()
             raise ApiError(f"Nimbus returned HTTP {error.code}", error.code) from None
-        except (OSError, ValueError):
+        except (OSError, ValueError, HTTPException):
             raise ApiError("Nimbus request failed or response was incomplete") from None
 
 
