@@ -1,29 +1,83 @@
 # observability/ — Layer 4: Observability Pipeline
 
-**Status: ⚪ not started. Do not begin until Phase 3 (`orchestrator/`) is demoed and stable.**
+**Status: Implemented and demoed with Docker Desktop and Chrome.**
 
-## What this module will be
+The collector pulls node CPU and memory, Docker container resource counters and
+status, and bounded log windows over mutual TLS. It polls the active control plane
+for Raft leadership and workload placement. It writes metrics and logs through
+Layer 1's `storage.KV` and serves read-only queries and the React dashboard. See
+`docs/INTERFACES.md` for the L4 → L5 query contract.
 
-Collects metrics (CPU/memory/container status) and logs from every node, in a
-time-series-queryable form. Notably: persisted back into the *same* Layer 1 storage engine rather
-than a separate database (open decision — see below). Go agents exposing Prometheus-style metrics
-→ central collector.
+## Run the Phase 4 demo
 
-## Before starting this module
+From the repository root in PowerShell, with Docker Desktop running and a local
+`nginx:alpine` image:
 
-1. Read `docs/PROJECT_BRIEF.md` and `docs/INTERFACES.md`.
-2. Confirm `orchestrator/` Phase 3 demo has passed.
-3. Resolve open decision #2 in `docs/STATUS.md`: reuse `storage.KV` for metrics/logs vs. a
-   dedicated time-series library — attempt reuse first, profile, fall back only if genuinely
-   inadequate for the time-series access pattern.
-4. Draft the L4→L5 query API in `docs/INTERFACES.md` (`QueryMetrics`, `QueryLogs`).
+```powershell
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+cd observability
+$env:DOCKER_HOST = docker context inspect --format '{{.Endpoints.docker.Host}}'
+$env:NIMBUS_DOCKER_TEST_IMAGE = 'nginx:alpine'
+$env:NIMBUS_DASHBOARD_BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+go test -run '^TestObservableFailover$' -count=1 -v ./cmd/collector
+```
 
-## Requirements (SRS §3.4, FR-OBS-1..4)
+Set `NIMBUS_DASHBOARD_BROWSER` to an installed Chromium, Chrome or Edge executable.
+With it unset, the test verifies data and assets through HTTPS without a browser.
+The demo starts three control planes, three node agents and one collector. It
+kills the leader and its paired agent, checks the data for leader, node health
+and workload placement changes, verifies real resource samples and Docker logs,
+and restarts the failed agent. The browser check watches the same page through
+failover. The test shuts down its processes and removes its containers.
 
-Collect metrics at regular interval from every node; collect/centralize logs from every running
-container; store metrics queryably (e.g. "this node's memory over the last hour"); expose a query
-API used by both the dashboard and the AI agent.
+The demo uses three logical nodes on one Docker host. Host CPU and memory
+measurements all reflect that host. Container stats, logs, placements and
+individual agent failures remain distinct.
 
-## Phase 4 demo target
+## Run the collector
 
-Live dashboard showing metrics during the Phase 3 kill-a-node failure scenario.
+Build the dashboard and `go build ./cmd/collector`, then run
+`collector -config collector.json`. Example with existing control planes and agents:
+
+```json
+{
+  "listen": "127.0.0.1:8448",
+  "data_dir": "telemetry-data",
+  "ca": "ca.pem",
+  "cert": "collector.pem",
+  "key": "collector.key",
+  "agents": {
+    "node-a": "https://127.0.0.1:7443",
+    "node-b": "https://127.0.0.1:7444",
+    "node-c": "https://127.0.0.1:7445"
+  },
+  "control_planes": ["https://127.0.0.1:8441", "https://127.0.0.1:8442", "https://127.0.0.1:8443"],
+  "readers": ["dashboard"],
+  "dashboard_dir": "../dashboard/dist",
+  "interval": "3s"
+}
+```
+
+The collector's certificate needs the dashboard's DNS name or IP address as a
+server SAN, and the identity accepted by agents and controllers as a DNS SAN.
+Give it client and server authentication usages. Configure its identity via
+`-telemetry-readers` on node agents and `telemetry_readers` on control planes.
+Open the dashboard with the private CA trusted and an allowlisted client
+certificate installed in the browser.
+
+## Storage profiling and limits
+
+`go test -bench 'BenchmarkTelemetry' -benchtime=1s` measures a durable metric
+write and a one-hour query over 1,200 points on one of three nodes. Metrics and
+logs persist locally through the WAL. The store has no automatic retention or
+WAL compaction. Bounded Docker log polling can miss entries during sustained
+bursts, rotation or downtime. Recent overview events live in memory. The longer
+term storage choice remains open pending a sustained log-heavy profile.
+
+## Session log
+
+- 2026-12-13 — Implemented the collector, indexed time-range queries for node,
+  workload and container telemetry, and the dashboard. Added a process-failure
+  demo and initial KV benchmarks. The Chrome check confirmed that the same open
+  dashboard updated through the outage and replica restoration.

@@ -89,3 +89,7 @@ protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=p
   The runtime serves gRPC/Protobuf over mutual TLS and exposes the L2 contract documented
   in `docs/INTERFACES.md`. Reads commit a barrier. Both the log and the machine currently
   rewrite their entire value, so write amplification and log growth remain known limits.
+- 2026-12-12 — Extracted `StartMember` from the standalone startup path so the
+  orchestrator can host a TLS Raft member and use its existing `ReplicatedStore`
+  interface. The peer-only startup option prevents raw store RPC access on
+  control-plane members. The Phase 2 standalone server retains its demo API.

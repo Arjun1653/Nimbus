@@ -62,10 +62,10 @@ did, and that no further action is needed. One system, self-healing, end to end.
 | Consensus (L2) | Go, self-implemented Raft, gRPC + Protobuf for inter-node RPC | gRPC/Protobuf is the real-world standard for this |
 | Orchestrator control plane (L3) | Go, custom scheduler / control loop | Same language as L1/L2 |
 | Node agent (L3) | Go, Docker Engine API via official Go SDK | Manages real Docker containers per node |
-| Observability collector (L4) | Go agents (Prometheus-style metrics exposition) → central collector persists into L1 storage engine | Reuses the custom storage engine instead of bolting on an unrelated DB |
+| Observability collector (L4) | Go collector pulls node and container telemetry over HTTPS and persists it in the L1 storage engine | Reuses the custom storage engine instead of bolting on an unrelated DB |
 | AI ops agent (L5) | Python, Anthropic API (or equivalent LLM), calls orchestrator's control API | Python fits the LLM/agent ecosystem; reuses prior agentic-coding-project patterns |
 | Dashboard | React + TypeScript + Vite + Tailwind | Reused from prior projects |
-| Inter-node comms | gRPC + Protobuf, TLS | Raft heartbeats/log replication, control-plane ↔ node-agent |
+| Inter-node comms | Mutual TLS with gRPC + Protobuf for Raft and HTTPS/JSON for the node agents | Authenticated Raft, control-plane and telemetry traffic |
 | External API | REST/JSON over HTTPS | Dashboard + external tooling |
 | Container runtime | Docker (used as-is, not reimplemented) | Orchestrator schedules real containers; containerization itself is out of scope (separate optional exercise) |
 | Cloud | AWS: EC2 (cluster nodes), VPC, IAM, S3 (artifacts/logs), ECR (images) | Matches AWS-hosting learning goal |
@@ -140,6 +140,7 @@ container scheduler on top" — strong on its own).
 
 ## Status
 
-The storage engine and minimal Raft cluster have been implemented and demoed. Raft uses
-fixed membership, and snapshotting and membership changes are deferred. See `docs/STATUS.md`
-for verified results and the next milestone.
+Storage, Raft, container orchestration and observability have been implemented
+and demoed. The Phase 4 demo kills a control plane and agent while the open
+dashboard shows leader replacement and Docker container rescheduling. See
+`docs/STATUS.md` for verified results and the next milestone.

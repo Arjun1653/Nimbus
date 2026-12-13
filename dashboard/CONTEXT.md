@@ -1,6 +1,6 @@
 # dashboard/ — React/TypeScript Dashboard
 
-**Status: ⚪ not started.**
+**Status: Phase 4 cluster and telemetry dashboard implemented.**
 
 ## What this module will be
 
@@ -23,3 +23,19 @@ guessing ahead of it.
 Cluster membership, current Raft leader, node health; running workloads (desired vs. actual
 state) and recent scheduling events; per-node/per-workload metrics; the AI agent's incident log
 with reasoning and actions taken.
+
+## Run and verify
+
+Install dependencies with `npm ci` and build with `npm run build`. Set the
+collector's `dashboard_dir` to this module's `dist` directory. The collector serves
+the UI and queries on one mutual-TLS origin. The dashboard polls leader, node
+reachability and workload placements, and displays node, workload and container
+metrics with container logs and recent events.
+
+The Phase 4 process demo verified that an open Chrome page updates after leader
+and agent failure, using a temporary reader certificate. See
+`observability/CONTEXT.md` for the demo command.
+
+Phase 5 adds the Incident log panel when the dashboard is served by the ops
+agent. It shows the diagnosis, proposed or attempted action, observed outcome,
+and the incident timeline. See `agent/CONTEXT.md` for the mock and live demos.

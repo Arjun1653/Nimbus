@@ -128,12 +128,18 @@ type rpcServer struct {
 // NewRPCServer serves cluster RPCs and the demo client API over mutual TLS.
 // The cluster CA may issue client certificates for callers of the store API.
 func NewRPCServer(replica *Replica, config *tls.Config) *grpc.Server {
+	return newRPCServer(replica, config, true)
+}
+
+func newRPCServer(replica *Replica, config *tls.Config, serveStore bool) *grpc.Server {
 	c := config.Clone()
 	c.ClientAuth = tls.RequireAndVerifyClientCert
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(c)), grpc.WaitForHandlers(true))
 	svc := &rpcServer{replica: replica}
 	raftpb.RegisterPeerServer(server, svc)
-	raftpb.RegisterStoreServer(server, svc)
+	if serveStore {
+		raftpb.RegisterStoreServer(server, svc)
+	}
 	return server
 }
 

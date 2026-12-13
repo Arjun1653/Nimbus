@@ -1,6 +1,6 @@
 # agent/ — Layer 5: AI Ops Agent
 
-**Status: ⚪ not started. Do not begin until Phase 4 (`observability/`) is demoed and stable.**
+**Status: Phase 5 mock demo passed on Docker Desktop and Chrome. Live Claude verification requires a key.**
 
 ## What this module will be
 
@@ -31,3 +31,109 @@ never act outside the predefined safe set.
 
 Full kill-a-node scenario, narrated end-to-end by the agent's incident log (plain-English note:
 what happened, what it did, confirmation no further action needed).
+
+## Run the demo
+
+From the repository root, with Docker Desktop running and `nginx:alpine`
+already present locally:
+
+```powershell
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+cd agent
+python -m unittest discover -s tests -v
+python demo.py --provider mock --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+```
+
+`demo.py` builds the Go binaries, creates a temporary CA and cluster, submits
+three replicas, and kills the leader and its paired node agent. It checks the
+incident against the replacement leader and running replicas, restarts the
+agent, and verifies persistence. It removes its processes and test containers.
+OpenSSL is needed for the demo certificates. It can be found on PATH or supplied
+with `--openssl`. Omit `--browser` for an API-only check.
+
+Set a workspace-scoped Claude Developer API key as `ANTHROPIC_API_KEY` only
+in the shell that runs the live demo. For an organization-scoped key, also set
+`ANTHROPIC_WORKSPACE_ID`. The live demo requests at most one diagnosis and
+reports a failure if it gets only the local fallback.
+
+```powershell
+$nimbusClaudeKey = Read-Host 'Claude Developer API key' -AsSecureString
+try {
+  $env:ANTHROPIC_API_KEY = [System.Net.NetworkCredential]::new('', $nimbusClaudeKey).Password
+  python demo.py --provider claude --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+} finally {
+  Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
+  Remove-Variable nimbusClaudeKey
+}
+```
+
+## Deploy the monitor
+
+The three arguments `ca`, `cert`, and `key` refer to PEM files. The agent
+certificate needs client authentication and a DNS SAN allowed by the
+collector's `readers` and the control plane's `remediators`. It also needs
+server authentication and a SAN matching its dashboard URL. The dashboard
+session uses its own certificate and a trusted private CA.
+
+```json
+{
+  "listen": "127.0.0.1:8450",
+  "ca": "ca.pem",
+  "cert": "ops.pem",
+  "key": "ops.key",
+  "readers": ["dashboard"],
+  "observability": "https://127.0.0.1:8448",
+  "control_planes": {
+    "node-a": "https://127.0.0.1:8441",
+    "node-b": "https://127.0.0.1:8442",
+    "node-c": "https://127.0.0.1:8443"
+  },
+  "dashboard_dir": "../dashboard/dist",
+  "journal": "state/incidents.sqlite3",
+  "poll_seconds": 3,
+  "confirm_seconds": 6,
+  "settle_seconds": 15,
+  "daily_call_limit": 8,
+  "cooldown_seconds": 900,
+  "autonomous_restart": false
+}
+```
+
+Run `python -m nimbus_agent --config agent.json` for mock mode, or add
+`--provider claude` for live diagnosis. The API key is only read in live
+mode. Use one monitoring process per SQLite journal. Keep the journal for
+both incident and budget continuity.
+
+`--list` prints recent incidents. `--approve INCIDENT_ID` rechecks an
+unexpired proposal against fresh L4 observations and the current L3 workload
+before committing the allowlisted action. The optional autonomous policy
+permits restart only, with a 15-minute cooldown per replica. Reschedule and
+rollback require operator approval. A possibly accepted action is never
+automatically repeated after a timeout.
+
+## Claude usage
+
+- Local rules confirm anomalies over multiple observations. The agent lets
+  Raft and scheduling recover node failures before requesting a diagnosis
+  when possible. Routine polling and incident closure never call Claude.
+- One paid attempt is reserved per incident in SQLite. A cooldown suppresses
+  repeated signals and a UTC daily cap limits attempts across restarts. Calls
+  count against the cap even if there is no response. There are no automatic
+  retries. A cap of zero uses local summaries.
+- The default model is Claude Haiku 5.5 at low effort. Each call uses one
+  bounded packet of up to 5,000 bytes of serialized evidence, with at most
+  five points per series and up to 320 output tokens. Only counts and error
+  markers derived from recent logs are sent. Raw container logs stay local.
+  Reported input and output token counts are journaled on successful responses.
+- The local cap applies to this journal. Use Claude Console controls for a
+  shared account-wide budget. See [Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
+
+## Session log
+
+- 2026-12-13 — Ran the mock failover demo. After killing node-c's controller
+  and agent, node-a became leader and all three desired replicas were running
+  on reachable nodes. The monitor recorded that no action was needed. Chrome
+  displayed the resolved incident, the journal survived a monitor restart,
+  and Docker confirmed the test containers were removed. Seven Python tests
+  passed, including concurrent budget reservations and unknown action outcomes.

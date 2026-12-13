@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-12 — Phase 2 consensus implemented and demoed on Windows.
+Last updated: 2026-12-13 — Phase 5 mock demo passed. Live Claude run awaits credentials.
 
 ## Milestone tracker
 
@@ -8,17 +8,41 @@ Last updated: 2026-12-12 — Phase 2 consensus implemented and demoed on Windows
 |---|---|---|---|
 | 1 | Storage engine | 🟢 Done and demoed | Benchmark reads/writes; kill process mid-write, show WAL recovery on restart |
 | 2 | Consensus (Raft) | 🟢 Done and demoed | 3-node cluster, kill the leader, show automatic re-election |
-| 3 | Orchestrator | 🔴 Not started | Deploy containers across nodes, kill a node, show rescheduling |
-| 4 | Observability | 🔴 Not started | Live dashboard showing metrics during the Phase 3 failure scenario |
-| 5 | AI ops agent | 🔴 Not started | Full kill-a-node scenario, narrated end-to-end by the agent's incident log |
+| 3 | Orchestrator | 🟢 Done and demoed | Deploy containers across nodes, kill a node, show rescheduling |
+| 4 | Observability | 🟢 Done and demoed | Live dashboard showing metrics during the Phase 3 failure scenario |
+| 5 | AI ops agent | 🟡 In progress | Full kill-a-node scenario, narrated end-to-end by the agent's incident log |
 
 🔴 not started · 🟡 in progress · 🟢 done and demoed
 
 ## Current focus
 
-**Phase 3 — Orchestrator** is the next milestone. Use the frozen `ReplicatedStore`
-contract in `docs/INTERFACES.md` for desired state. The L3 control API is still to be drafted
-when work on that phase starts.
+**Phase 5 — AI Ops Agent** has a local anomaly detector, mock and Claude
+providers, safe remediation through L3, and a persistent incident log exposed
+in the dashboard. Claude is gated behind explicit live mode and a persistent
+call budget. See `agent/CONTEXT.md` for setup and live verification.
+
+The Phase 5 mock Docker/Chrome demo killed node-c's controller and agent.
+Node-a became leader, all three replicas recovered on reachable nodes, and
+Chrome displayed the durable incident saying no agent action was needed.
+Restarting the monitor preserved the incident. No Claude credits were used.
+
+The Phase 4 Docker Desktop demo verified real telemetry and left Chrome on the
+dashboard while it killed node-a's control-plane and agent processes. The same
+page reported the outage, a new leader and all three replicas running across
+the two surviving nodes. The collector saw the restarted agent recover. The demo
+uses one physical host and cleans up its containers and processes.
+
+The initial Windows benchmarks measured roughly 105–116 µs per durable metric
+write and 3–15 ms for the one-hour query (1,200 points for one of three nodes).
+Layer 1 storage is the working implementation for the demo. A sustained
+log-heavy profile is needed before resolving the long-term storage decision.
+
+The Phase 3 Docker Desktop demo used three control planes and three agents on
+loopback. Killing the leader's controller and agent elected a new leader and
+restored all three replicas on two surviving logical nodes. Restarting the
+failed agent removed its stale container. The demo also verified certificate
+role restrictions and all three remediation actions. See `orchestrator/CONTEXT.md`
+for the command and the limits of the local simulation.
 
 Phase 2 passed `go test ./... -count=1 -v` in `consensus/`. The three-process demo killed
 leader node-a after a committed write. Node-b became leader, read that value, and committed
@@ -56,9 +80,13 @@ decided, and why.)*
   deferred. Arjun delegated the choice; this scope delivers the next demo sooner.
 - 2026-12-12 — Completed the Phase 2 demo and froze the L2 contract. Raft assigns logical
   log indices independently of L1's local WAL sequence counter.
+- 2026-12-12 — Completed the Phase 3 process-failure demo and froze the L3 control API.
+  Each control plane hosts a Raft member. The replicated-store signatures are unchanged.
+- 2026-12-13 — Completed the Phase 4 browser failover demo and documented the L4
+  query API. L3 telemetry routes are additive and have separate reader allowlists.
 
 ## Open decisions (from SRS §10, unresolved)
 
-1. **Observability storage** — reuse L1's storage engine for metrics/logs vs. fall back to a
-   dedicated time-series library if L1 doesn't perform well for that access pattern. Resolve
-   during/after Phase 4 profiling.
+1. **Observability storage** — the local demo uses L1. Compare sustained ingestion,
+   WAL growth and retention needs before choosing a permanent L1 design or a
+   dedicated time-series library.

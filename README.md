@@ -104,4 +104,17 @@ acknowledgment, and restart recovery. Run the three-process demo from `consensus
 go test -run '^TestProcessFailover$' -count=1 -v ./cmd/raftnode
 ```
 
+Phase 3 adds an HTTPS control plane and Docker node agents. The node-failure
+demo launches three control planes and agents, kills the leader and its agent,
+and verifies rescheduling and remediation with real containers. See
+[`orchestrator/CONTEXT.md`](orchestrator/CONTEXT.md) for the demo and setup.
+
+Phase 4 adds metrics and log collection, an HTTPS query API, and the React
+dashboard. The live demo verifies the dashboard updates during a real local
+node-process failure. See [`observability/CONTEXT.md`](observability/CONTEXT.md).
+
+Phase 5 adds the incident monitor, a mock provider and a budgeted Claude
+adapter. The mock failover demo renders a durable incident in the dashboard.
+See [`agent/CONTEXT.md`](agent/CONTEXT.md) for both demo modes.
+
 See `docs/STATUS.md` for the remaining milestones and open decisions.
